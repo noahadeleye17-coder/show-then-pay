@@ -52,25 +52,28 @@ function DealForm({ state, onCreate, busy }) {
   </section>;
 }
 
-function Delivery({ deal, mode, onSettle, busy }) {
-  const [source, setSource] = useState(mode === 'box' ? '' : 'passing');
+function Delivery({ deal, mode, onDeliver, busy }) {
+  const [sample, setSample] = useState('passing');
+  const phase = deal.watch?.state ?? 'watching';
   return <section className="panel">
     <div className="panel-heading"><span className="section-icon"><FolderOpen size={19} /></span><div><div className="eyebrow">Step 02</div><h2>Verify delivery</h2></div></div>
-    <p className="panel-intro"><strong>{deal.title}</strong> has {number(deal.amount)} credits locked. Run its saved checks against a CSV.</p>
+    <p className="panel-intro"><strong>{deal.title}</strong> has {number(deal.amount)} credits locked. The agent checks its Inbox automatically.</p>
     <div className="criteria-summary"><span>{deal.checks.minRows}–{deal.checks.maxRows} rows</span><span>{deal.checks.columns.length} required columns</span>{deal.checks.uniqueEmails && <span>Unique emails</span>}{deal.checks.validEmails && <span>Email format</span>}</div>
-    <form onSubmit={event => { event.preventDefault(); onSettle(deal.id, source); }}>
-      {mode === 'box' ? <label>Box CSV file ID<input value={source} onChange={event => setSource(event.target.value)} inputMode="numeric" pattern="[0-9]+" required placeholder="e.g. 123456789" /></label> : <label>Demo delivery<select value={source} onChange={event => setSource(event.target.value)}><option value="passing">Passing CSV · 3 unique emails</option><option value="failing">Failing CSV · duplicate and invalid email</option></select></label>}
-      <div className="form-actions"><DiscoverButton label={busy ? 'Checking…' : 'Run checks'} className="run-button" onClick={event => { if (!busy) event.currentTarget.form?.requestSubmit(); }} /></div>
-    </form>
+    <div className="watch-note"><strong>{phase === 'checking' ? 'Checking delivery' : phase === 'retrying' ? 'Retrying' : phase === 'waiting' ? 'Waiting for a valid file' : 'Watching Inbox'}</strong>
+      <p>{deal.watch?.message ?? 'Expected filename'}</p><code>{deal.id}.csv</code></div>
+    {mode === 'demo' && <form onSubmit={event => { event.preventDefault(); onDeliver(deal.id, sample); }}>
+      <label>Simulate an Inbox delivery<select value={sample} onChange={event => setSample(event.target.value)}><option value="passing">Passing CSV · 3 unique emails</option><option value="failing">Failing CSV · duplicate and invalid email</option></select></label>
+      <div className="form-actions"><DiscoverButton label={busy ? 'Sending…' : 'Send demo CSV'} className="run-button" onClick={event => { if (!busy) event.currentTarget.form?.requestSubmit(); }} /></div>
+    </form>}
   </section>;
 }
 
-function Receipt({ deal }) {
+function Receipt({ deal, mode }) {
   if (!deal?.receipt) return <div className="empty-receipt"><div className="receipt-art" aria-hidden="true"><FileText size={29} strokeWidth={1.5} /><span><Check size={13} /></span></div><h3>No receipts yet</h3><p>Once a delivery is checked, its verdict and credit movement will appear here.</p></div>;
   const receipt = deal.receipt;
   return <div className="receipt-detail"><div className="receipt-title"><strong>{deal.title}</strong><Status status={deal.status} /></div>
     <div className="receipt-checks">{receipt.report.checks.map(check => <div key={check.name}>{check.passed ? <CheckCircle2 size={16} /> : <XCircle size={16} />} <span>{check.name}</span><small>{check.passed ? 'Pass' : 'Fail'}</small></div>)}</div>
-    <p className="receipt-location">Saved to {deal.receiptLocation?.startsWith('box:') ? `Box · ${deal.receiptLocation.slice(4)}` : 'local ledger'}</p>
+    <p className="receipt-location">Saved to {mode === 'box' ? `Box Receipts · ${deal.receiptLocation?.replace('receipt:', '')}` : 'local demo receipts'}</p>
     <a className="download" href={`/api/deals/${deal.id}/receipt`} download>Download receipt <ArrowUpRight size={14} /></a>
   </div>;
 }
@@ -85,25 +88,30 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState(null);
   const [viewReceipt, setViewReceipt] = useState(null);
+  const [creating, setCreating] = useState(false);
   async function refresh() { setState(await api('/api/state')); }
-  useEffect(() => { refresh().catch(err => setError(err.message)); }, []);
+  useEffect(() => {
+    refresh().catch(err => setError(err.message));
+    const timer = setInterval(() => { refresh().catch(() => {}); }, 2500);
+    return () => clearInterval(timer);
+  }, []);
   async function action(fn) {
     setBusy(true); setError('');
     try { await fn(); await refresh(); } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
-  const create = payload => action(async () => { const deal = await api('/api/deals', payload); setSelected(deal.id); });
-  const settle = (id, source) => action(async () => { await api(`/api/deals/${id}/settle`, { source }); setSelected(null); setViewReceipt(id); });
-  const active = state?.deals.find(deal => deal.id === selected && deal.status === 'locked') ?? state?.deals.find(deal => deal.status === 'locked');
+  const create = payload => action(async () => { const deal = await api('/api/deals', payload); setSelected(deal.id); setCreating(false); });
+  const deliver = (id, sample) => action(async () => { await api('/api/demo/deliver', { dealId: id, sample }); setViewReceipt(id); });
+  const active = creating ? null : state?.deals.find(deal => deal.id === selected && deal.status === 'locked') ?? state?.deals.find(deal => deal.status === 'locked');
   const receipt = state?.deals.find(deal => deal.id === viewReceipt && deal.receipt) ?? state?.deals.find(deal => deal.receipt);
   return <><header className="topbar"><div className="top-inner"><Brand /><div className="top-meta"><span className="event-label">Hack-mas 2026</span><span className="top-divider" /><span className="mode"><i />{state?.mode === 'box' ? 'Box connected' : 'Local demo'}</span></div></div></header>
     <main className="workspace"><div className="page-heading"><div><div className="eyebrow page-kicker"><span /> Escrow agent</div><h1>Escrow workspace</h1><p>Lock credits, verify a CSV, and settle with a receipt.</p></div>
-      {state?.mode === 'demo' && <button className="reset" disabled={busy} onClick={() => { if (window.confirm('Reset all local demo balances and deals?')) action(async () => { await api('/api/reset', {}); setSelected(null); setViewReceipt(null); }); }}><RotateCcw size={15} /> Reset demo</button>}
+      <div className="heading-actions">{active && <button className="reset" onClick={() => setCreating(true)}>New deal</button>}{state?.mode === 'demo' && <button className="reset" disabled={busy} onClick={() => { if (window.confirm('Reset all local demo balances and deals?')) action(async () => { await api('/api/reset', {}); setSelected(null); setViewReceipt(null); setCreating(false); }); }}><RotateCcw size={15} /> Reset demo</button>}</div>
     </div>
     {error && <div className="error" role="alert">{error}</div>}
-    {state ? <><Balance state={state} /><div className="content-grid"><div>{active ? <Delivery key={active.id} deal={active} mode={state.mode} onSettle={settle} busy={busy} /> : <DealForm state={state} onCreate={create} busy={busy} />}</div>
+    {state ? <><Balance state={state} /><div className="content-grid"><div>{active ? <Delivery key={active.id} deal={active} mode={state.mode} onDeliver={deliver} busy={busy} /> : <DealForm state={state} onCreate={create} busy={busy} />}</div>
       <aside className="panel activity-panel"><div className="panel-heading"><span className="section-icon secondary"><FileCheck2 size={19} /></span><div><div className="eyebrow">Step 03</div><h2>Receipts & activity</h2></div></div>
-        <Receipt deal={receipt} />
-        {state.deals.length > 0 && <div className="history"><div className="subheading">Deal history</div>{state.deals.map(deal => <button key={deal.id} className="history-row" onClick={() => { if (deal.status === 'locked') setSelected(deal.id); else setViewReceipt(deal.id); }}><span className="history-icon">{deal.status === 'released' ? <ArrowUpRight size={16} /> : deal.status === 'refunded' ? <ArrowDownLeft size={16} /> : <LockKeyhole size={16} />}</span><span className="history-name">{deal.title}<small>{number(deal.amount)} credits</small></span><Status status={deal.status} /></button>)}</div>}
+        <Receipt deal={receipt} mode={state.mode} />
+        {state.deals.length > 0 && <div className="history"><div className="subheading">Deal history</div>{state.deals.map(deal => <button key={deal.id} className="history-row" onClick={() => { if (deal.status === 'locked') { setSelected(deal.id); setCreating(false); } else setViewReceipt(deal.id); }}><span className="history-icon">{deal.status === 'released' ? <ArrowUpRight size={16} /> : deal.status === 'refunded' ? <ArrowDownLeft size={16} /> : <LockKeyhole size={16} />}</span><span className="history-name">{deal.title}<small>{number(deal.amount)} credits</small></span><Status status={deal.status} /></button>)}</div>}
       </aside></div></> : <p>Loading workspace…</p>}
     <footer>Show, Then Pay <span>·</span> Pretend-credit escrow demo</footer></main></>;
 }

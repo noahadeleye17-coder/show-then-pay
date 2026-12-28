@@ -1,36 +1,54 @@
 # Show, Then Pay
 
-A Fly Hack-mas demo of a pretend-credit escrow agent for CSV deliveries. A buyer locks credits and selects fixed acceptance checks. The agent reads a delivery, checks its columns, row count and optional email rules, then releases or refunds credits and records a receipt.
+A Fly Hack-mas agent for pretend-credit CSV escrow. A buyer locks credits and chooses fixed checks. The agent watches an Inbox for the deal's CSV, checks it, releases or refunds credits, and saves a JSON receipt.
 
-## Run locally
+## Local demo
 
 Use Node.js 22 or newer.
 
 ```sh
 npm install
-npm run dev
-```
-
-Open `http://localhost:3000`. Lock credits, choose a passing or failing sample CSV, and run the checks. Reset demo restores the opening balances. The local ledger is stored in `data/ledger.json`.
-
-```sh
-npm test
 npm run build
+npm test
 npm run smoke
 ```
 
-For a production build, run `npm run build`, then start with `NODE_ENV=production npm start` on Linux. Set `PORT` to change the listening port.
+Run the production build on Windows PowerShell with
 
-## Sprite and Box
+```powershell
+$env:NODE_ENV = 'production'
+npm start
+```
 
-The app supports a live Box adapter through the Sprites Box connector. Once Box is connected, find its gateway from the target Sprite with `fly sprites connectors find box --sprite hackmas --json`. Set `BOX_GATEWAY_URL` to the connected gateway base URL and `BOX_RECEIPT_FOLDER_ID` to the ID of a test folder. Both variables are required to switch from local demo mode to Box mode. Enter the numeric Box file ID of a CSV when verifying a deal. Receipts are uploaded as JSON to the configured folder.
+Open `http://localhost:3000`. Lock a deal and send a passing or failing demo CSV. The agent settles it automatically. Reset demo restores the opening balances. The file-backed ledger is stored in `data/ledger.json` unless `DATA_DIR` is set.
 
-The Box adapter has not yet been verified against a live connection. Verify a test download and receipt upload on the Sprite before presenting the live demo. Stop the Sprite when idle with `fly sprites stop hackmas --cold`.
+## Box on a Sprite
 
-The production build and dependencies have been staged on `hackmas` in `/home/sprite/stp-app`. To preview it while the Sprite is active, run `fly sprites exec --sprite hackmas --dir /home/sprite/stp-app -e NODE_ENV=production -e PORT=8080 -- node server/index.js`. Stop the command with Ctrl+C and stop the Sprite when finished. For a persistent demo endpoint, configure the Sprite's HTTP service when ready to present.
+Connect Box to the Sprite and find the gateway with
 
-The interface uses the ObsidianUI Discover Button component, included as editable source in `src/components`. ObsidianUI is MIT licensed. See https://www.obsidianui.dev/.
+```sh
+flyctl sprites connectors find box --sprite hackmas --json
+```
+
+Use two Box test folders, Inbox and Receipts. Configure the following environment variables for the production process.
+
+| Variable | Value |
+| --- | --- |
+| `BOX_GATEWAY_URL` | Connected Box gateway base URL returned by the connector |
+| `BOX_INBOX_FOLDER_ID` | Numeric ID of the Inbox folder |
+| `BOX_RECEIPTS_FOLDER_ID` | Numeric ID of the Receipts folder |
+| `NODE_ENV` | `production` |
+| `PORT` | `8080` on the Sprite HTTP service |
+| `POLL_INTERVAL_MS` | Optional polling interval, at least 5000 ms, default 15000 ms |
+
+With a sample CSV in the test Inbox, run `npm run box:smoke` on the Sprite with those variables set. This lists the Inbox, downloads a sample CSV, and uploads a connector-check receipt to Receipts. It does not print CSV contents. The live Box check requires a connected account and has not been verified by the automated local tests.
+
+For a deal, place a CSV named exactly `<deal-id>.csv` in Inbox. The UI shows the filename and the agent's current state. The agent checks the file size before downloading, with a 5 MB limit. A receipt is named `receipt-<deal-id>.json`. On retry, an existing receipt is reused only when its deal details and verdict match. A conflicting receipt leaves the deal locked for review.
+
+To preview a staged build on `hackmas`, start it with `NODE_ENV=production` and `PORT=8080`. Keep the Sprite URL private. Stop the Sprite when idle with `flyctl sprites stop hackmas --cold`.
 
 ## Scope
 
-Credits are simulated. The ledger is a single-process, file-backed demo store. It is not a financial system or a multi-instance database. CSV values are treated as data and are never run as code. A Box request failure leaves the deal locked for retry.
+Credits are simulated. The ledger is a single-process, file-backed demo store. CSV values are data and are never executed. Box failures leave deals locked for a later retry. The local demo uses an in-process Inbox and Receipts simulation.
+
+The interface includes the ObsidianUI Discover Button. Its MIT notice is in `THIRD_PARTY_LICENSES.txt`.

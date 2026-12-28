@@ -15,7 +15,7 @@ const port = await new Promise((resolve, reject) => {
   });
 });
 const child = spawn(process.execPath, ['server/index.js'], {
-  env: { ...process.env, NODE_ENV: 'production', PORT: String(port), DATA_DIR: directory, BOX_GATEWAY_URL: '', BOX_RECEIPT_FOLDER_ID: '' },
+  env: { ...process.env, NODE_ENV: 'production', PORT: String(port), DATA_DIR: directory, BOX_GATEWAY_URL: '', BOX_INBOX_FOLDER_ID: '', BOX_RECEIPTS_FOLDER_ID: '', POLL_INTERVAL_MS: '5000' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let output = '';
@@ -42,9 +42,19 @@ try {
   assert.match(await page.text(), /Show, Then Pay/);
   const payload = { title: 'Smoke test', amount: 120, checks: { columns: ['name', 'email'], minRows: 2, maxRows: 10, uniqueEmails: true, validEmails: true } };
   const first = await request('/api/deals', payload);
-  assert.equal((await request(`/api/deals/${first.id}/settle`, { source: 'passing' })).status, 'released');
+  await request('/api/demo/deliver', { dealId: first.id, sample: 'passing' });
+  async function waitFor(id, status) {
+    for (let i = 0; i < 120; i++) {
+      const deal = (await request('/api/state')).deals.find(item => item.id === id);
+      if (deal?.status === status) return;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error(`Deal did not become ${status}.`);
+  }
+  await waitFor(first.id, 'released');
   const second = await request('/api/deals', payload);
-  assert.equal((await request(`/api/deals/${second.id}/settle`, { source: 'failing' })).status, 'refunded');
+  await request('/api/demo/deliver', { dealId: second.id, sample: 'failing' });
+  await waitFor(second.id, 'refunded');
   const state = await request('/api/state');
   assert.equal(state.buyer, 880);
   assert.equal(state.worker, 120);

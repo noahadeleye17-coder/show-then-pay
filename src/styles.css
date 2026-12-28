@@ -37,6 +37,10 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-size: clamp(34px, 4.3vw, 54px); line-height: 1.1; letter-spacing: -2.6px; font-weight: 720; margin: 5px 0 8px; }
 .page-heading p { color: var(--muted); font-size: 16px; line-height: 1.5; }
 .reset { border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--muted); gap: 7px; padding: 9px 12px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.heading-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.watch-note { margin: 0 0 20px; background: #f1f6eb; border: 1px solid #d6e3ce; border-radius: 12px; padding: 14px; font-size: 13px; color: #36583e; }
+.watch-note p { margin: 5px 0; color: var(--muted); }
+.watch-note code { overflow-wrap: anywhere; }
 .balance-band { position: relative; isolation: isolate; overflow: hidden; display: grid; grid-template-columns: repeat(3, 1fr); background: #183c30; color: #f5f8ef; border: 1px solid #234b3c; border-radius: 20px; box-shadow: 0 7px 20px #1c3e2814; margin-bottom: 24px; }
 .balance-band::before { content: ""; position: absolute; z-index: -1; width: 420px; height: 420px; right: -95px; top: -275px; border: 1px solid #a9d98c44; border-radius: 50%; box-shadow: 0 0 0 24px #a9d98c0b, 0 0 0 48px #a9d98c10, 0 0 0 72px #a9d98c0b, 0 0 0 96px #a9d98c0b; }
 .metric { padding: 24px 29px 23px; position: relative; }

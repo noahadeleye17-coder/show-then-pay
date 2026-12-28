@@ -1,30 +1,82 @@
-// Box is accessed through the Sprite connector gateway when configured.
+import { isDeepStrictEqual } from 'node:util';
+
+export const MAX_CSV_BYTES = 5 * 1024 * 1024;
+const MAX_RECEIPT_BYTES = 1024 * 1024;
+
 export function boxConfigured() {
-  return Boolean(process.env.BOX_GATEWAY_URL && process.env.BOX_RECEIPT_FOLDER_ID);
+  return Boolean(process.env.BOX_GATEWAY_URL && process.env.BOX_INBOX_FOLDER_ID && process.env.BOX_RECEIPTS_FOLDER_ID);
 }
 
-function gatewayUrl(path) {
-  return `${process.env.BOX_GATEWAY_URL.replace(/\/$/, '')}/${path}`;
-}
-
-export async function readBoxFile(id) {
-  if (!/^\d+$/.test(id)) throw new Error('Enter a numeric Box file ID.');
-  const response = await fetch(gatewayUrl(`2.0/files/${id}/content`), { signal: AbortSignal.timeout(30000) });
-  if (!response.ok) throw new Error(`Box download failed (${response.status}).`);
-  const text = await response.text();
-  if (Buffer.byteLength(text) > 5 * 1024 * 1024) throw new Error('CSV exceeds the 5 MB demo limit.');
-  return text;
-}
-
-export async function saveBoxReceipt(receipt) {
-  const form = new FormData();
-  const name = `receipt-${receipt.dealId}.json`;
-  form.append('attributes', JSON.stringify({ name, parent: { id: process.env.BOX_RECEIPT_FOLDER_ID } }));
-  form.append('file', new Blob([JSON.stringify(receipt, null, 2)], { type: 'application/json' }), name);
-  const response = await fetch(gatewayUrl('upload/files/content'), { method: 'POST', body: form, signal: AbortSignal.timeout(30000) });
-  if (!response.ok) throw new Error(`Box receipt upload failed (${response.status}).`);
-  const result = await response.json();
-  const id = result.entries?.[0]?.id;
-  if (!id) throw new Error('Box did not return a receipt file ID.');
+function numericId(id) {
+  if (!/^\d+$/.test(String(id))) throw new Error('A numeric Box ID is required.');
   return String(id);
+}
+
+export function createBoxClient(baseUrl = process.env.BOX_GATEWAY_URL, fetcher = fetch) {
+  const base = baseUrl?.replace(/\/$/, '');
+  async function request(path, options = {}) {
+    if (!base) throw new Error('Box is not configured.');
+    const response = await fetcher(`${base}/${path}`, { ...options, signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new Error(`Box request failed (${response.status}).`);
+    return response;
+  }
+  return {
+    async listFolder(folderId) {
+      const id = numericId(folderId);
+      const entries = [];
+      let offset = 0;
+      while (true) {
+        const page = await (await request(`2.0/folders/${id}/items?limit=1000&offset=${offset}&fields=id,type,name,size`)).json();
+        if (!Array.isArray(page.entries)) throw new Error('Box returned an invalid folder listing.');
+        entries.push(...page.entries);
+        offset += page.entries.length;
+        if (!page.entries.length || offset >= Number(page.total_count ?? offset)) break;
+        if (offset >= 10000) throw new Error('Box folder exceeds the demo listing limit.');
+      }
+      return entries.filter(item => item.type === 'file');
+    },
+    async readFile(file, limit = MAX_CSV_BYTES) {
+      const id = numericId(file.id);
+      const metadata = await (await request(`2.0/files/${id}?fields=id,name,size`)).json();
+      const size = Number(metadata.size);
+      if (metadata.size == null || !Number.isSafeInteger(size) || size < 0 || size > limit) throw new Error('Box file size is missing or exceeds the demo limit.');
+      const response = await request(`2.0/files/${id}/content`);
+      if (!response.body) throw new Error('Box returned an empty response.');
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of response.body) {
+        length += chunk.byteLength;
+        if (length > limit) throw new Error('Box file exceeds the demo limit.');
+        chunks.push(Buffer.from(chunk));
+      }
+      return Buffer.concat(chunks).toString('utf8');
+    },
+    async uploadFile(folderId, name, contents) {
+      const form = new FormData();
+      form.append('attributes', JSON.stringify({ name, parent: { id: numericId(folderId) } }));
+      form.append('file', new Blob([contents], { type: 'application/json' }), name);
+      const result = await (await request('upload/files/content', { method: 'POST', body: form })).json();
+      if (!result.entries?.[0]?.id) throw new Error('Box did not return an uploaded file ID.');
+      return String(result.entries[0].id);
+    },
+  };
+}
+
+export async function ensureReceipt(client, folderId, receipt) {
+  const name = `receipt-${receipt.dealId}.json`;
+  const files = await client.listFolder(folderId);
+  const existing = files.find(file => file.name === name);
+  if (existing) {
+    let saved;
+    try { saved = JSON.parse(await client.readFile(existing, MAX_RECEIPT_BYTES)); }
+    catch { throw new Error('Existing receipt could not be read.'); }
+    const { settledAt: savedTime, ...savedDetails } = saved ?? {};
+    const { settledAt: _newTime, ...details } = receipt;
+    if (typeof savedTime !== 'string' || !Number.isFinite(Date.parse(savedTime)) || !isDeepStrictEqual(savedDetails, details)) {
+      throw new Error('Existing receipt does not match this deal.');
+    }
+    return { id: String(existing.id), receipt: saved };
+  }
+  const id = await client.uploadFile(folderId, name, JSON.stringify(receipt, null, 2));
+  return { id, receipt };
 }

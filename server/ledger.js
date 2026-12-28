@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { normalizeChecks, checkCsv } from './checks.js';
 
 export function initialLedger() {
-  return { buyer: 1000, worker: 0, deals: [] };
+  return { buyer: 1000, worker: 0, deals: [], demoFiles: { inbox: [], receipts: [] } };
 }
 
 export function lockDeal(ledger, input) {
@@ -11,7 +11,7 @@ export function lockDeal(ledger, input) {
   const title = String(input.title ?? '').trim();
   if (!title || title.length > 100) throw new Error('Enter a deal name of up to 100 characters.');
   const checks = normalizeChecks(input.checks ?? {});
-  const deal = { id: randomUUID(), title, amount, checks, status: 'locked', createdAt: new Date().toISOString() };
+  const deal = { id: randomUUID(), title, amount, checks, status: 'locked', createdAt: new Date().toISOString(), watch: { state: 'watching' } };
   ledger.buyer -= amount;
   ledger.deals.unshift(deal);
   return deal;
@@ -34,6 +34,7 @@ export function applySettlement(ledger, receipt, receiptLocation) {
   if (receipt.outcome === 'released') ledger.worker += deal.amount;
   else ledger.buyer += deal.amount;
   deal.status = receipt.outcome;
+  deal.watch = { state: receipt.outcome, checkedAt: receipt.settledAt };
   deal.receipt = receipt;
   deal.receiptLocation = receiptLocation;
   return deal;
