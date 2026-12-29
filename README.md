@@ -66,6 +66,7 @@ Retry behavior:
 
 - Attempts are numbered 1 to 3. Re-polling the same file hash does not consume another attempt.
 - A failed attempt writes `fixes-<deal-id>-attempt-<n>.json` and `receipt-<deal-id>-attempt-<n>.json` to Receipts.
+- To resubmit in Box, replace the content of the existing `<deal-id>.csv` (upload a new version in Box, or `POST /upload/files/<file-id>/content` through the gateway). A second new file with the same name in the same folder returns Box 409 `item_name_in_use`.
 - The third failed attempt refunds the buyer and writes the final refund receipt.
 - A file hash already delivered by another deal is rejected as `Reused delivery`.
 - Receipts form a chain: each has an incrementing `sequence`, the previous receipt's `receiptHash` as `prevHash` (genesis `null`), and its own `receiptHash`. The agent verifies the saved receipt hash and chain before recording the attempt.
