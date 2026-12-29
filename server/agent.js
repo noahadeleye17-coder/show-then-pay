@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { ensureReceipt, MAX_CSV_BYTES } from './box.js';
-import { prepareSettlement, applySettlement } from './ledger.js';
+import { ensureFixList, ensureReceipt, MAX_CSV_BYTES } from './box.js';
+import { MAX_ATTEMPTS, recordAttempt } from './ledger.js';
+import { evaluateRules } from './rules.js';
+import { isReusedDelivery, sealReceipt, sha256Hex, verifySealedReceipt } from './chain.js';
 
 export const samples = {
-  passing: 'name,email\nAda,ada@example.com\nLin,lin@example.com\nSam,sam@example.com\n',
-  failing: 'name,email\nAda,ada@example.com\nLin,ada@example.com\nSam,invalid-email\n',
+  passing: 'name,email\nAda,ada@acme.com\nLin,lin@partner.org\nSam,sam@acme.com\n',
+  failing: 'name,email\nAda,ada@acme.com\nLin,ada@acme.com\nSam,not-an-email\n',
+  failingMissing: 'name,email\nAda,ada@acme.com\nLin,\nSam,sam@acme.com\n',
+  failingDomain: 'name,email\nAda,ada@acme.com\nLin,lin@spam.example\nSam,sam@acme.com\n',
 };
 
 export function demoClient(ledger) {
@@ -36,6 +40,43 @@ export function addDemoDelivery(ledger, dealId, sample) {
   ledger.demoFiles.inbox.push({ id: randomUUID(), name, type: 'file', size: Buffer.byteLength(content), content });
 }
 
+function selectLatestFile(matches) {
+  const timed = matches.map((file, index) => ({ file, index, time: Date.parse(file.modified_at ?? file.created_at ?? '') }));
+  if (timed.length && timed.every(item => Number.isFinite(item.time))) {
+    return timed.sort((a, b) => b.time - a.time || b.index - a.index)[0].file;
+  }
+  return matches[matches.length - 1];
+}
+
+function effectiveRules(deal) {
+  if (deal.rules) return deal.rules;
+  const columns = deal.checks?.columns ?? [];
+  return {
+    version: 1,
+    emailColumn: columns.find(column => column.toLowerCase() === 'email') ?? null,
+    requiredColumns: columns,
+    emailFormat: Boolean(deal.checks?.validEmails),
+    uniqueEmails: Boolean(deal.checks?.uniqueEmails),
+    allowedDomains: [],
+    blockedDomains: [],
+  };
+}
+
+function reusedDeliveryReport() {
+  return {
+    passed: false,
+    rowCount: 0,
+    checks: [{ name: 'Reused delivery', passed: false, detail: 'This exact file was already delivered for another deal.' }],
+    issues: [{
+      row: null,
+      column: null,
+      value: '',
+      rule: 'Reused delivery',
+      message: 'This exact file was already delivered for another deal. Reusing an old delivery does not earn credits.',
+    }],
+  };
+}
+
 export async function runAgentCycle(ledger, client, { inboxId, receiptsId, onPhase = () => {} }) {
   const locked = ledger.deals.filter(deal => deal.status === 'locked');
   if (!locked.length) return;
@@ -46,24 +87,96 @@ export async function runAgentCycle(ledger, client, { inboxId, receiptsId, onPha
     return;
   }
   for (const deal of locked) {
-    const file = files.find(item => item.name === `${deal.id}.csv`);
-    const checkedAt = new Date().toISOString();
-    if (!file) { deal.watch = { state: 'watching', checkedAt }; continue; }
-    if (!Number.isSafeInteger(Number(file.size)) || file.size == null || Number(file.size) < 0 || Number(file.size) > MAX_CSV_BYTES) {
-      deal.watch = { state: 'waiting', checkedAt, message: 'Delivery size is missing or exceeds 5 MB.' };
+    if (deal.status !== 'locked') continue;
+    const matches = files.filter(item => item.name === `${deal.id}.csv`);
+    if (!matches.length) {
+      deal.watch = { state: 'watching', checkedAt: new Date().toISOString() };
       continue;
     }
+    const file = selectLatestFile(matches);
+    if (file.size == null || !Number.isSafeInteger(Number(file.size)) || Number(file.size) < 0 || Number(file.size) > MAX_CSV_BYTES) {
+      deal.watch = { state: 'waiting', checkedAt: new Date().toISOString(), message: 'Delivery size is missing or exceeds 5 MB.' };
+      continue;
+    }
+    let phaseStarted = false;
     try {
       onPhase(deal.id, 'checking');
-      const csv = await client.readFile(file);
-      const receipt = prepareSettlement(ledger, deal.id, csv, `delivery:${file.id}`);
-      const saved = await ensureReceipt(client, receiptsId, receipt);
-      applySettlement(ledger, saved.receipt, `receipt:${saved.id}`);
+      phaseStarted = true;
+      let csv;
+      try { csv = await client.readFile(file); }
+      catch {
+        deal.watch = { state: 'retrying', checkedAt: new Date().toISOString(), message: 'Delivery could not be downloaded. Retrying later.' };
+        continue;
+      }
+      const hash = sha256Hex(csv);
+      deal.attemptHashes ??= [];
+      if (deal.attemptHashes.includes(hash)) {
+        if (deal.watch?.state !== 'needs_fix') deal.watch = { state: 'watching', checkedAt: new Date().toISOString() };
+        continue;
+      }
+      const attempt = (deal.attempts?.length ?? 0) + 1;
+      if (attempt > MAX_ATTEMPTS) continue;
+      const reused = isReusedDelivery(ledger.deliveryIndex, hash, deal.id);
+      const report = reused ? reusedDeliveryReport() : evaluateRules(csv, effectiveRules(deal));
+      const passed = report.passed;
+      const outcome = passed ? 'released' : attempt >= MAX_ATTEMPTS ? 'refunded' : 'needs_fix';
+      const checkedAt = new Date().toISOString();
+      const receiptFileName = `receipt-${deal.id}-attempt-${attempt}.json`;
+      const fixFileName = !passed ? `fixes-${deal.id}-attempt-${attempt}.json` : null;
+      const fixList = !passed ? {
+        dealId: deal.id,
+        title: deal.title,
+        attempt,
+        attemptsAllowed: MAX_ATTEMPTS,
+        attemptsRemaining: MAX_ATTEMPTS - attempt,
+        outcome,
+        createdAt: checkedAt,
+        message: outcome === 'refunded'
+          ? 'Final attempt failed. Credits have been refunded to the buyer.'
+          : 'Fix these issues and upload a corrected CSV with the same filename.',
+        issues: report.issues,
+      } : null;
+      const sequence = ledger.receiptChain?.length ?? 0;
+      const prevHash = sequence ? ledger.receiptChain[sequence - 1].receiptHash : null;
+      const payload = {
+        version: 2,
+        dealId: deal.id,
+        title: deal.title,
+        amount: deal.amount,
+        rules: effectiveRules(deal),
+        explanations: deal.explanations ?? [],
+        outcome,
+        attempt,
+        attemptsAllowed: MAX_ATTEMPTS,
+        attemptsRemaining: MAX_ATTEMPTS - attempt,
+        report,
+        source: `delivery:${file.id}`,
+        file: { id: String(file.id), name: file.name, size: Buffer.byteLength(csv), sha256: hash },
+        fixList: fixList ? { fileName: fixFileName, issuesCount: fixList.issues.length } : null,
+        settledAt: checkedAt,
+      };
+      const receipt = sealReceipt(payload, { sequence, prevHash });
+      const fixSaved = fixList ? await ensureFixList(client, receiptsId, fixList, fixFileName) : null;
+      const saved = await ensureReceipt(client, receiptsId, receipt, receiptFileName);
+      const verification = verifySealedReceipt(saved.receipt);
+      if (!verification.valid) throw new Error('Existing receipt failed hash verification.');
+      if (saved.receipt.sequence !== sequence || saved.receipt.prevHash !== prevHash) throw new Error('Existing receipt chain does not match.');
+      recordAttempt(ledger, deal.id, {
+        receipt: saved.receipt,
+        receiptFile: { id: String(saved.id), name: receiptFileName },
+        fixListFile: fixSaved ? { id: String(fixSaved.id), name: fixFileName } : null,
+      });
     } catch (error) {
-      const message = error.message === 'Existing receipt does not match this deal.'
-        ? 'A receipt with this name differs from the deal. Review the receipt in Box.'
-        : 'Delivery or receipt unavailable. Retrying later.';
-      deal.watch = { state: 'retrying', checkedAt, message };
-    } finally { onPhase(deal.id, null); }
+      const conflict = /existing receipt|failed hash|chain|already recorded|does not match/i.test(error.message ?? '');
+      deal.watch = {
+        state: 'retrying',
+        checkedAt: new Date().toISOString(),
+        message: conflict
+          ? 'A receipt or fix list in Box does not match this attempt. Review Box Receipts before retrying.'
+          : 'Delivery or receipt unavailable. Retrying later.',
+      };
+    } finally {
+      if (phaseStarted) onPhase(deal.id, null);
+    }
   }
 }

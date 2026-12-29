@@ -1,7 +1,9 @@
-import express from 'express';
+﻿import express from 'express';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { initialLedger, lockDeal } from './ledger.js';
+import { initialLedger, normalizeLedger, createDealDraft, approveDeal } from './ledger.js';
+import { inferRules, parseSampleCsv } from './rules.js';
+import { buildTamperDemo } from './tamper.js';
 import { boxConfigured, createBoxClient } from './box.js';
 import { addDemoDelivery, demoClient, runAgentCycle } from './agent.js';
 
@@ -10,7 +12,7 @@ const dataDir = resolve(process.env.DATA_DIR || 'data');
 const ledgerPath = resolve(dataDir, 'ledger.json');
 await mkdir(dataDir, { recursive: true });
 let ledger;
-try { ledger = JSON.parse(await readFile(ledgerPath, 'utf8')); }
+try { ledger = normalizeLedger(JSON.parse(await readFile(ledgerPath, 'utf8'))); }
 catch (error) { if (error.code !== 'ENOENT') throw error; ledger = initialLedger(); }
 
 // Serialize ledger changes, including the receipt write, within this demo process.
@@ -55,17 +57,32 @@ async function pollAgent() {
 const pollInterval = Math.max(5000, Number(process.env.POLL_INTERVAL_MS) || 15000);
 setInterval(pollAgent, pollInterval).unref();
 
-app.use(express.json({ limit: '32kb' }));
+app.use(express.json({ limit: '256kb' }));
 app.get('/api/state', (_req, res) => res.json({
   buyer: ledger.buyer, worker: ledger.worker, mode: boxMode ? 'box' : 'demo', pollInterval,
   deals: ledger.deals.map(deal => activity.has(deal.id) ? { ...deal, watch: { state: activity.get(deal.id) } } : deal),
 }));
+app.post('/api/rules/parse', (req, res) => {
+  try { res.json(parseSampleCsv(req.body?.sampleCsv)); } catch (error) { res.status(400).json({ error: error.message }); }
+});
+app.post('/api/rules/infer', (req, res) => {
+  try { res.json(inferRules(req.body?.sampleCsv, req.body?.labels)); } catch (error) { res.status(400).json({ error: error.message }); }
+});
 app.post('/api/deals', async (req, res) => {
   try {
-    const deal = await changeLedger(next => lockDeal(next, req.body));
+    const deal = await changeLedger(next => createDealDraft(next, req.body ?? {}));
     res.status(201).json(deal);
-    setImmediate(pollAgent);
   } catch (error) { res.status(400).json({ error: error.message }); }
+});
+app.post('/api/deals/:id/approve', async (req, res) => {
+  try {
+    const deal = await changeLedger(next => approveDeal(next, req.params.id, req.body?.role));
+    res.json(deal);
+    if (deal.status === 'locked') setImmediate(pollAgent);
+  } catch (error) { res.status(400).json({ error: error.message }); }
+});
+app.get('/api/tamper-demo', async (_req, res) => {
+  try { res.json(await buildTamperDemo()); } catch (error) { res.status(500).json({ error: error.message }); }
 });
 app.post('/api/demo/deliver', async (req, res) => {
   try {
@@ -83,9 +100,9 @@ app.post('/api/reset', async (_req, res) => {
   } catch (error) { res.status(400).json({ error: error.message }); }
 });
 app.get('/api/deals/:id/receipt', (req, res) => {
-  const receipt = ledger.deals.find(deal => deal.id === req.params.id)?.receipt;
-  if (!receipt) return res.status(404).json({ error: 'Receipt not found.' });
-  res.attachment(`receipt-${req.params.id}.json`).json(receipt);
+  const deal = ledger.deals.find(item => item.id === req.params.id);
+  if (!deal?.receipt) return res.status(404).json({ error: 'Receipt not found.' });
+  res.attachment(deal.receiptFile || `receipt-${req.params.id}.json`).json(deal.receipt);
 });
 
 if (process.env.NODE_ENV === 'production') {

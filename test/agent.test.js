@@ -1,35 +1,94 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialLedger, lockDeal } from '../server/ledger.js';
+import { initialLedger, createDealDraft, approveDeal } from '../server/ledger.js';
 import { addDemoDelivery, demoClient, runAgentCycle } from '../server/agent.js';
 import { createBoxClient, ensureReceipt, MAX_CSV_BYTES } from '../server/box.js';
+import { defaultSampleCsv, defaultSampleLabels } from '../server/rules.js';
+import { verifyReceiptChain, verifySealedReceipt } from '../server/chain.js';
 
-const checks = { columns: ['name', 'email'], minRows: 2, maxRows: 10, uniqueEmails: true, validEmails: true };
 const folders = { inboxId: 'inbox', receiptsId: 'receipts' };
-function deal(ledger) { return lockDeal(ledger, { title: 'List', amount: 120, checks }); }
 
-test('agent watches, then releases and refunds matching deliveries', async () => {
+function lockedDeal(ledger, title = 'List', amount = 120) {
+  const deal = createDealDraft(ledger, { title, amount, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
+  approveDeal(ledger, deal.id, 'buyer');
+  approveDeal(ledger, deal.id, 'worker');
+  return deal;
+}
+
+test('approvals gate credits, passing releases, and three failures refund with fix lists', async () => {
   const ledger = initialLedger();
-  const first = deal(ledger);
-  const second = deal(ledger);
+  const draft = createDealDraft(ledger, { title: 'List', amount: 120, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
+  assert.equal(draft.status, 'draft');
+  assert.equal(ledger.buyer, 1000);
+  approveDeal(ledger, draft.id, 'buyer');
+  assert.equal(draft.status, 'draft');
+  assert.equal(ledger.buyer, 1000);
+  approveDeal(ledger, draft.id, 'worker');
+  assert.equal(draft.status, 'locked');
+  assert.equal(ledger.buyer, 880);
+
   const client = demoClient(ledger);
   await runAgentCycle(ledger, client, folders);
-  assert.equal(first.watch.state, 'watching');
-  addDemoDelivery(ledger, first.id, 'passing');
-  addDemoDelivery(ledger, second.id, 'failing');
+  assert.equal(draft.watch.state, 'watching');
+  addDemoDelivery(ledger, draft.id, 'passing');
   await runAgentCycle(ledger, client, folders);
-  assert.equal(first.status, 'released');
-  assert.equal(second.status, 'refunded');
+  assert.equal(draft.status, 'released');
+  assert.equal(ledger.worker, 120);
+  assert.equal(draft.receipt.report.passed, true);
+  assert.match(draft.receipt.file.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(verifySealedReceipt(draft.receipt).valid, true);
+
+  const retry = lockedDeal(ledger, 'Retry', 120);
+  addDemoDelivery(ledger, retry.id, 'failing');
+  await runAgentCycle(ledger, client, folders);
+  assert.equal(retry.status, 'locked');
+  assert.equal(retry.receipt.outcome, 'needs_fix');
+  assert.equal(retry.attempts.length, 1);
+  assert.equal(retry.fixLists.length, 1);
+  assert.ok(ledger.demoFiles.receipts.some(file => file.name === `fixes-${retry.id}-attempt-1.json`));
+  const receiptsAfterFirst = ledger.demoFiles.receipts.length;
+  await runAgentCycle(ledger, client, folders);
+  assert.equal(retry.attempts.length, 1, 're-polling the same file does not consume an attempt');
+  assert.equal(ledger.demoFiles.receipts.length, receiptsAfterFirst);
+
+  addDemoDelivery(ledger, retry.id, 'failingMissing');
+  await runAgentCycle(ledger, client, folders);
+  assert.equal(retry.status, 'locked');
+  assert.equal(retry.receipt.outcome, 'needs_fix');
+  assert.equal(retry.attempts.length, 2);
+  assert.equal(retry.receipt.attemptsRemaining, 1);
+
+  addDemoDelivery(ledger, retry.id, 'failingDomain');
+  await runAgentCycle(ledger, client, folders);
+  assert.equal(retry.status, 'refunded');
+  assert.equal(retry.receipt.outcome, 'refunded');
+  assert.equal(retry.attempts.length, 3);
   assert.equal(ledger.buyer, 880);
   assert.equal(ledger.worker, 120);
-  assert.equal(ledger.demoFiles.receipts.length, 2);
+  assert.equal(verifyReceiptChain(ledger.receiptChain).valid, true);
+});
+
+test('reused old delivery is blocked and does not pay', async () => {
+  const ledger = initialLedger();
+  const client = demoClient(ledger);
+  const first = lockedDeal(ledger, 'First', 100);
+  addDemoDelivery(ledger, first.id, 'passing');
   await runAgentCycle(ledger, client, folders);
-  assert.equal(ledger.worker, 120);
+  assert.equal(first.status, 'released');
+  const workerAfterFirst = ledger.worker;
+  const second = lockedDeal(ledger, 'Second', 100);
+  addDemoDelivery(ledger, second.id, 'passing');
+  await runAgentCycle(ledger, client, folders);
+  assert.equal(second.status, 'locked');
+  assert.equal(second.receipt.outcome, 'needs_fix');
+  assert.equal(second.receipt.report.issues[0].rule, 'Reused delivery');
+  assert.equal(ledger.worker, workerAfterFirst);
+  assert.equal(second.fixLists.length, 1);
 });
 
 test('oversize and unrelated deliveries are not downloaded', async () => {
   const ledger = initialLedger();
-  const locked = deal(ledger);
+  const locked = lockedDeal(ledger);
   let reads = 0;
   const client = {
     async listFolder() { return [{ id: '1', name: 'other.csv', size: 10 }, { id: '2', name: `${locked.id}.csv`, size: MAX_CSV_BYTES + 1 }]; },
@@ -65,6 +124,7 @@ test('Box client paginates and checks metadata before downloading', async () => 
   };
   const client = createBoxClient('http://box.test', fetcher);
   assert.equal((await client.listFolder('123')).length, 2);
+  assert.equal(calls.some(url => url.includes('modified_at')), true);
   await assert.rejects(client.readFile({ id: '1' }), /size/);
   assert.equal(calls.some(url => url.endsWith('/content')), false);
 });

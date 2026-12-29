@@ -1,8 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeChecks, checkCsv } from './checks.js';
+import { inferRules } from './rules.js';
+import { verifySealedReceipt } from './chain.js';
+
+export const MAX_ATTEMPTS = 3;
 
 export function initialLedger() {
-  return { buyer: 1000, worker: 0, deals: [], demoFiles: { inbox: [], receipts: [] } };
+  return { buyer: 1000, worker: 0, deals: [], demoFiles: { inbox: [], receipts: [] }, receiptChain: [], deliveryIndex: {} };
+}
+
+export function normalizeLedger(raw) {
+  const base = initialLedger();
+  if (!raw || typeof raw !== 'object') return base;
+  const ledger = { ...base, ...raw };
+  ledger.buyer = Number.isFinite(Number(ledger.buyer)) ? Number(ledger.buyer) : 1000;
+  ledger.worker = Number.isFinite(Number(ledger.worker)) ? Number(ledger.worker) : 0;
+  ledger.deals = Array.isArray(raw.deals) ? raw.deals : [];
+  ledger.demoFiles = raw.demoFiles && Array.isArray(raw.demoFiles.inbox) && Array.isArray(raw.demoFiles.receipts)
+    ? raw.demoFiles
+    : { inbox: [], receipts: [] };
+  ledger.receiptChain = Array.isArray(raw.receiptChain) ? raw.receiptChain : [];
+  ledger.deliveryIndex = raw.deliveryIndex && typeof raw.deliveryIndex === 'object' ? raw.deliveryIndex : {};
+  for (const deal of ledger.deals) {
+    if (!deal || typeof deal !== 'object') continue;
+    deal.attempts ??= [];
+    deal.attemptHashes ??= [];
+    deal.fixLists ??= [];
+    deal.receipts ??= [];
+    if (deal.approvals && typeof deal.approvals !== 'object') deal.approvals = { buyer: false, worker: false };
+    if (deal.approvalsAt && typeof deal.approvalsAt !== 'object') deal.approvalsAt = {};
+  }
+  return ledger;
 }
 
 export function lockDeal(ledger, input) {
@@ -14,6 +42,133 @@ export function lockDeal(ledger, input) {
   const deal = { id: randomUUID(), title, amount, checks, status: 'locked', createdAt: new Date().toISOString(), watch: { state: 'watching' } };
   ledger.buyer -= amount;
   ledger.deals.unshift(deal);
+  return deal;
+}
+
+export function createDealDraft(ledger, input) {
+  const amount = Number(input.amount);
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > ledger.buyer) throw new Error('Enter an amount within the available buyer balance.');
+  const title = String(input.title ?? '').trim();
+  if (!title || title.length > 100) throw new Error('Enter a deal name of up to 100 characters.');
+  const { rules, explanations, unexplainedBadRows } = inferRules(input.sampleCsv, input.labels);
+  const now = new Date().toISOString();
+  const deal = {
+    id: randomUUID(),
+    title,
+    amount,
+    checks: rules,
+    rules,
+    explanations,
+    unexplainedBadRows,
+    sample: { csv: String(input.sampleCsv), labels: [...input.labels] },
+    status: 'draft',
+    approvals: { buyer: false, worker: false },
+    approvalsAt: {},
+    attempts: [],
+    attemptHashes: [],
+    fixLists: [],
+    receipts: [],
+    createdAt: now,
+    watch: { state: 'awaiting_approval' },
+  };
+  ledger.deals.unshift(deal);
+  return deal;
+}
+
+export function approveDeal(ledger, dealId, role) {
+  if (role !== 'buyer' && role !== 'worker') throw new Error('Approval role must be buyer or worker.');
+  const deal = ledger.deals.find(item => item.id === dealId);
+  if (!deal) throw new Error('Deal not found.');
+  if (deal.status !== 'draft') throw new Error('This deal is not awaiting approval.');
+  if (deal.approvals?.[role]) throw new Error(`The ${role} has already approved this deal.`);
+  deal.approvals ??= { buyer: false, worker: false };
+  deal.approvalsAt ??= {};
+  deal.approvals[role] = true;
+  deal.approvalsAt[role] = new Date().toISOString();
+  if (deal.approvals.buyer && deal.approvals.worker) {
+    if (ledger.buyer < deal.amount) throw new Error('Not enough buyer credits to lock this deal.');
+    ledger.buyer -= deal.amount;
+    deal.status = 'locked';
+    deal.lockedAt = deal.approvalsAt[role];
+    deal.watch = { state: 'watching', checkedAt: deal.lockedAt };
+  }
+  return deal;
+}
+
+export function recordAttempt(ledger, dealId, { receipt, receiptFile, fixListFile = null }) {
+  const deal = ledger.deals.find(item => item.id === dealId);
+  if (!deal || deal.status !== 'locked') throw new Error('This deal is not awaiting delivery.');
+  if (!receipt || receipt.dealId !== deal.id) throw new Error('Receipt does not belong to this deal.');
+  const hashCheck = verifySealedReceipt(receipt);
+  if (!hashCheck.valid) throw new Error('Receipt hash is invalid.');
+  ledger.receiptChain ??= [];
+  const sequence = ledger.receiptChain.length;
+  const prevHash = sequence ? ledger.receiptChain[sequence - 1].receiptHash : null;
+  if (receipt.sequence !== sequence || receipt.prevHash !== prevHash) throw new Error('Receipt chain mismatch.');
+  const attempt = (deal.attempts?.length ?? 0) + 1;
+  if (receipt.attempt !== attempt || attempt > MAX_ATTEMPTS) throw new Error('Attempt number does not match this deal.');
+  const hash = receipt.file?.sha256;
+  if (!hash) throw new Error('Receipt is missing the delivery hash.');
+  if (deal.attemptHashes?.includes(hash)) throw new Error('This delivery was already recorded.');
+  if (receipt.outcome === 'released' && !receipt.report?.passed) throw new Error('Cannot release for a failed report.');
+  if (receipt.outcome !== 'released' && receipt.report?.passed) throw new Error('Cannot fail a passing report.');
+  if (receipt.outcome === 'refunded' && attempt < MAX_ATTEMPTS) throw new Error('Refund requires the final attempt.');
+  if (receipt.outcome === 'needs_fix' && attempt >= MAX_ATTEMPTS) throw new Error('Final failed attempt must refund.');
+
+  ledger.receiptChain.push({
+    sequence,
+    prevHash,
+    receiptHash: receipt.receiptHash,
+    dealId: deal.id,
+    attempt,
+    fileHash: hash,
+    receiptFile: receiptFile?.name ?? null,
+  });
+  ledger.deliveryIndex ??= {};
+  if (!ledger.deliveryIndex[hash]) {
+    ledger.deliveryIndex[hash] = { dealId: deal.id, attempt, receiptHash: receipt.receiptHash, at: receipt.settledAt };
+  }
+  deal.attempts ??= [];
+  deal.attemptHashes ??= [];
+  deal.fixLists ??= [];
+  deal.receipts ??= [];
+  deal.attempts.push({
+    attempt,
+    fileId: receipt.file.id,
+    fileHash: hash,
+    outcome: receipt.outcome,
+    checkedAt: receipt.settledAt,
+    receiptFile: receiptFile?.name ?? null,
+    receiptId: receiptFile?.id ?? null,
+    fixListFile: fixListFile?.name ?? null,
+    fixListId: fixListFile?.id ?? null,
+    issueCount: receipt.report?.issues?.length ?? 0,
+  });
+  deal.attemptHashes.push(hash);
+  deal.receipts.push(receipt);
+  deal.receipt = receipt;
+  deal.receiptLocation = `receipt:${receiptFile?.id ?? ''}`;
+  deal.receiptFile = receiptFile?.name ?? null;
+  if (fixListFile) deal.fixLists.push({ attempt, fileName: fixListFile.name, id: fixListFile.id });
+
+  if (receipt.outcome === 'released') {
+    ledger.worker += deal.amount;
+    deal.status = 'released';
+    deal.settledAt = receipt.settledAt;
+    deal.watch = { state: 'released', checkedAt: receipt.settledAt };
+  } else if (receipt.outcome === 'refunded') {
+    ledger.buyer += deal.amount;
+    deal.status = 'refunded';
+    deal.settledAt = receipt.settledAt;
+    deal.watch = { state: 'refunded', checkedAt: receipt.settledAt };
+  } else {
+    const remaining = MAX_ATTEMPTS - attempt;
+    deal.watch = {
+      state: 'needs_fix',
+      checkedAt: receipt.settledAt,
+      message: `Attempt ${attempt} of ${MAX_ATTEMPTS} failed. Fix list saved to Box${fixListFile ? ` as ${fixListFile.name}` : ''}. ${remaining} attempt(s) left.`,
+    };
+  }
   return deal;
 }
 

@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from 'node:util';
+﻿import { isDeepStrictEqual } from 'node:util';
 
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
 const MAX_RECEIPT_BYTES = 1024 * 1024;
@@ -26,7 +26,7 @@ export function createBoxClient(baseUrl = process.env.BOX_GATEWAY_URL, fetcher =
       const entries = [];
       let offset = 0;
       while (true) {
-        const page = await (await request(`2.0/folders/${id}/items?limit=1000&offset=${offset}&fields=id,type,name,size`)).json();
+        const page = await (await request(`2.0/folders/${id}/items?limit=1000&offset=${offset}&fields=id,type,name,size,modified_at,created_at`)).json();
         if (!Array.isArray(page.entries)) throw new Error('Box returned an invalid folder listing.');
         entries.push(...page.entries);
         offset += page.entries.length;
@@ -62,21 +62,38 @@ export function createBoxClient(baseUrl = process.env.BOX_GATEWAY_URL, fetcher =
   };
 }
 
-export async function ensureReceipt(client, folderId, receipt) {
-  const name = `receipt-${receipt.dealId}.json`;
+function withoutKeys(value, keys) {
+  if (!value || typeof value !== 'object') return value;
+  const copy = { ...value };
+  for (const key of keys) delete copy[key];
+  return copy;
+}
+
+export async function ensureJsonFile(client, folderId, name, candidate, { ignoreKeys = [] } = {}) {
   const files = await client.listFolder(folderId);
   const existing = files.find(file => file.name === name);
   if (existing) {
     let saved;
     try { saved = JSON.parse(await client.readFile(existing, MAX_RECEIPT_BYTES)); }
     catch { throw new Error('Existing receipt could not be read.'); }
-    const { settledAt: savedTime, ...savedDetails } = saved ?? {};
-    const { settledAt: _newTime, ...details } = receipt;
-    if (typeof savedTime !== 'string' || !Number.isFinite(Date.parse(savedTime)) || !isDeepStrictEqual(savedDetails, details)) {
+    if (!isDeepStrictEqual(withoutKeys(saved, ignoreKeys), withoutKeys(candidate, ignoreKeys))) {
       throw new Error('Existing receipt does not match this deal.');
     }
     return { id: String(existing.id), receipt: saved };
   }
-  const id = await client.uploadFile(folderId, name, JSON.stringify(receipt, null, 2));
-  return { id, receipt };
+  const id = await client.uploadFile(folderId, name, JSON.stringify(candidate, null, 2));
+  return { id, receipt: candidate };
+}
+
+export async function ensureReceipt(client, folderId, receipt, fileName) {
+  const name = fileName ?? `receipt-${receipt.dealId}.json`;
+  if (!receipt || typeof receipt.settledAt !== 'string' || !Number.isFinite(Date.parse(receipt.settledAt))) {
+    throw new Error('Receipt is missing a valid settledAt timestamp.');
+  }
+  return ensureJsonFile(client, folderId, name, receipt, { ignoreKeys: ['settledAt', 'receiptHash'] });
+}
+
+export async function ensureFixList(client, folderId, fixList, fileName) {
+  const name = fileName ?? `fixes-${fixList.dealId}-attempt-${fixList.attempt}.json`;
+  return ensureJsonFile(client, folderId, name, fixList, { ignoreKeys: ['createdAt'] });
 }
