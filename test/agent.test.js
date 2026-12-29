@@ -4,20 +4,27 @@ import { initialLedger, createDealDraft, approveDeal } from '../server/ledger.js
 import { addDemoDelivery, demoClient, runAgentCycle } from '../server/agent.js';
 import { createBoxClient, ensureReceipt, MAX_CSV_BYTES } from '../server/box.js';
 import { defaultSampleCsv, defaultSampleLabels } from '../server/rules.js';
-import { verifyReceiptChain, verifySealedReceipt } from '../server/chain.js';
+import { deliveryHash, normalizedDeliveryHash, verifyReceiptChain, verifySealedReceipt } from '../server/chain.js';
 
 const folders = { inboxId: 'inbox', receiptsId: 'receipts' };
 
-function lockedDeal(ledger, title = 'List', amount = 120) {
-  const deal = createDealDraft(ledger, { title, amount, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
+function lockedDeal(ledger, title = 'List', amount = 120, minContacts = 3) {
+  const deal = createDealDraft(ledger, { title, amount, minContacts, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
   approveDeal(ledger, deal.id, 'buyer');
   approveDeal(ledger, deal.id, 'worker');
   return deal;
 }
 
+function pushDemoDelivery(ledger, dealId, content) {
+  ledger.demoFiles ??= { inbox: [], receipts: [] };
+  const name = `${dealId}.csv`;
+  ledger.demoFiles.inbox = ledger.demoFiles.inbox.filter(file => file.name !== name);
+  ledger.demoFiles.inbox.push({ id: `file-${dealId}`, name, type: 'file', size: Buffer.byteLength(content), content });
+}
+
 test('approvals gate credits, passing releases, and three failures refund with fix lists', async () => {
   const ledger = initialLedger();
-  const draft = createDealDraft(ledger, { title: 'List', amount: 120, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
+  const draft = createDealDraft(ledger, { title: 'List', amount: 120, minContacts: 3, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
   assert.equal(draft.status, 'draft');
   assert.equal(ledger.buyer, 1000);
   approveDeal(ledger, draft.id, 'buyer');
@@ -68,22 +75,73 @@ test('approvals gate credits, passing releases, and three failures refund with f
   assert.equal(verifyReceiptChain(ledger.receiptChain).valid, true);
 });
 
-test('reused old delivery is blocked and does not pay', async () => {
+test('minimum contacts is shown in approved rules and smaller delivery gets a clear fix message', async () => {
+  const ledger = initialLedger();
+  const deal = createDealDraft(ledger, { title: 'List', amount: 100, minContacts: 4, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
+  assert.equal(deal.rules.minContacts, 4);
+  assert.ok(deal.explanations.some(item => item.rule === 'minContacts' && /at least 4/.test(item.title)));
+  approveDeal(ledger, deal.id, 'buyer');
+  approveDeal(ledger, deal.id, 'worker');
+  const client = demoClient(ledger);
+  addDemoDelivery(ledger, deal.id, 'passing');
+  await runAgentCycle(ledger, client, folders);
+  assert.equal(deal.status, 'locked');
+  assert.equal(deal.receipt.outcome, 'needs_fix');
+  assert.equal(deal.attempts.length, 1);
+  const issue = deal.receipt.report.issues.find(item => item.rule === 'Minimum contacts');
+  assert.ok(issue);
+  assert.match(issue.message, /Expected at least 4 contact rows, but found 3\. Add 1 more contact row\(s\) and resubmit\./);
+  assert.equal(deal.receipt.report.checks.find(check => check.name === 'Minimum contacts').passed, false);
+  assert.equal(ledger.worker, 0);
+  assert.ok(ledger.demoFiles.receipts.some(file => file.name === `fixes-${deal.id}-attempt-1.json`));
+  assert.ok(ledger.demoFiles.receipts.some(file => file.name === `receipt-${deal.id}-attempt-1.json`));
+  pushDemoDelivery(ledger, deal.id, 'name,email\nAda,ada@acme.com\nLin,lin@partner.org\nSam,sam@acme.com\nNew,new@acme.com\n');
+  await runAgentCycle(ledger, client, folders);
+  assert.equal(deal.status, 'released');
+  assert.equal(ledger.worker, 100);
+});
+
+test('reused delivery with normalized-equivalent rows is blocked while raw hashes stay in receipts', async () => {
   const ledger = initialLedger();
   const client = demoClient(ledger);
+  const firstCsv = 'name,email\nAda,ada@acme.com\nLin,lin@partner.org\nSam,sam@acme.com\n';
+  const normalizedVariant = 'name,email\n\n Lin , LIN@PARTNER.ORG \nAda,  ada@ACME.COM  \nSam,sam@acme.com\n';
+  assert.notEqual(deliveryHash(firstCsv), deliveryHash(normalizedVariant));
+  assert.equal(normalizedDeliveryHash(firstCsv), normalizedDeliveryHash(normalizedVariant));
   const first = lockedDeal(ledger, 'First', 100);
-  addDemoDelivery(ledger, first.id, 'passing');
+  pushDemoDelivery(ledger, first.id, firstCsv);
   await runAgentCycle(ledger, client, folders);
   assert.equal(first.status, 'released');
   const workerAfterFirst = ledger.worker;
   const second = lockedDeal(ledger, 'Second', 100);
-  addDemoDelivery(ledger, second.id, 'passing');
+  pushDemoDelivery(ledger, second.id, normalizedVariant);
   await runAgentCycle(ledger, client, folders);
   assert.equal(second.status, 'locked');
   assert.equal(second.receipt.outcome, 'needs_fix');
   assert.equal(second.receipt.report.issues[0].rule, 'Reused delivery');
+  assert.equal(second.receipt.file.sha256, deliveryHash(normalizedVariant));
+  assert.equal(second.receipt.file.normalizedSha256, normalizedDeliveryHash(normalizedVariant));
+  assert.notEqual(second.receipt.file.sha256, first.receipt.file.sha256);
+  assert.equal(second.receipt.file.normalizedSha256, first.receipt.file.normalizedSha256);
   assert.equal(ledger.worker, workerAfterFirst);
   assert.equal(second.fixLists.length, 1);
+});
+
+test('normalized-equivalent resubmission in the same deal does not consume another attempt', async () => {
+  const ledger = initialLedger();
+  const client = demoClient(ledger);
+  const deal = lockedDeal(ledger, 'Same deal', 120);
+  const failing = 'name,email\nAda,ada@acme.com\nLin,ada@acme.com\nSam,not-an-email\n';
+  const variant = 'name,email\n\n Sam , NOT-AN-EMAIL \nAda, ADA@ACME.COM \nLin,  ada@acme.com \n';
+  pushDemoDelivery(ledger, deal.id, failing);
+  await runAgentCycle(ledger, client, folders);
+  assert.equal(deal.attempts.length, 1);
+  const savedReceipts = ledger.demoFiles.receipts.length;
+  pushDemoDelivery(ledger, deal.id, variant);
+  await runAgentCycle(ledger, client, folders);
+  assert.equal(deal.attempts.length, 1);
+  assert.equal(deal.receipt.outcome, 'needs_fix');
+  assert.equal(ledger.demoFiles.receipts.length, savedReceipts);
 });
 
 test('oversize and unrelated deliveries are not downloaded', async () => {

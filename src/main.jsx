@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowDownLeft, ArrowUpRight, Check, CheckCircle2, CircleDollarSign, ClipboardCheck, FileCheck2, FileText, FolderOpen, Layers3, LockKeyhole, RotateCcw, Wallet, XCircle } from 'lucide-react';
 import { DiscoverButton } from './components/discover-button.tsx';
@@ -44,7 +44,7 @@ function Status({ status }) {
 }
 
 function RuleList({ rules, explanations, unexplainedBadRows = [] }) {
-  const hasRules = rules && (rules.requiredColumns?.length || rules.emailFormat || rules.uniqueEmails || rules.allowedDomains?.length || rules.blockedDomains?.length);
+  const hasRules = rules && (rules.requiredColumns?.length || rules.minContacts > 0 || rules.emailFormat || rules.uniqueEmails || rules.allowedDomains?.length || rules.blockedDomains?.length);
   return <div className="rule-block">
     {!hasRules && <p className="muted">No enforceable rules were inferred from these examples.</p>}
     {explanations?.length > 0 && <div className="rule-list">
@@ -63,7 +63,7 @@ function RuleList({ rules, explanations, unexplainedBadRows = [] }) {
 }
 
 function TeachPanel({
-  state, busy, title, setTitle, amount, setAmount, sampleCsv, setSampleCsv, headers, rows, labels, setLabels,
+  state, busy, title, setTitle, amount, setAmount, minContacts, setMinContacts, sampleCsv, setSampleCsv, headers, rows, labels, setLabels,
   preview, setPreview, onLoadRows, onInfer, onCreate,
 }) {
   function mark(index, label) {
@@ -72,9 +72,10 @@ function TeachPanel({
   return <section className="panel">
     <div className="panel-heading"><span className="section-icon"><ClipboardCheck size={19} /></span><div><div className="eyebrow">Step 01</div><h2>Teach by example</h2></div></div>
     <p className="panel-intro">Paste sample rows and mark each one good or bad. The referee turns your labels into fixed rules, with no model or API key.</p>
-    <div className="field-grid two">
+    <div className="field-grid three">
       <label>Deal name<input value={title} onChange={event => setTitle(event.target.value)} maxLength={100} /></label>
       <label>Credits to lock<input type="number" min="1" max={state.buyer} value={amount} onChange={event => setAmount(event.target.value)} /></label>
+      <label>Minimum contacts<input type="number" min="1" max="100000" value={minContacts} onChange={event => { setMinContacts(event.target.value); setPreview(null); }} /></label>
     </div>
     <label className="sample-field">Sample CSV
       <textarea value={sampleCsv} onChange={event => { setSampleCsv(event.target.value); setPreview(null); }} rows={8} spellCheck="false" />
@@ -132,7 +133,7 @@ function ApprovalPanel({ deal, busy, onApprove }) {
           : <DiscoverButton label={busy ? 'Working...' : 'Approve as worker'} className="run-button compact-button" onClick={() => { if (!busy) onApprove(deal.id, 'worker'); }} />}
       </div>
     </div>
-    <p className="action-note">No credits are reserved until both approvals are recorded.</p>
+    <p className="action-note">No credits are reserved until both approvals are recorded. There is no login in this demo: the buttons simply record the buyer and worker roles.</p>
   </section>;
 }
 
@@ -174,6 +175,7 @@ function DeliveryPanel({ deal, mode, busy, onDeliver }) {
   const attempts = deal.attempts?.length ?? 0;
   const rules = deal.rules ?? {};
   const chips = [];
+  if (rules.minContacts > 0) chips.push(`Minimum contacts: ${rules.minContacts}`);
   if (rules.requiredColumns?.length) chips.push(`Required: ${rules.requiredColumns.join(', ')}`);
   if (rules.emailFormat) chips.push('Email format');
   if (rules.uniqueEmails) chips.push('Unique emails');
@@ -195,6 +197,7 @@ function DeliveryPanel({ deal, mode, busy, onDeliver }) {
           <option value="failing">Failing CSV - duplicate and invalid email</option>
           <option value="failingMissing">Failing CSV - missing field</option>
           <option value="failingDomain">Failing CSV - blocked domain</option>
+          <option value="small">Small CSV - 2 contacts (minimum contact check)</option>
         </select>
       </label>
       <div className="form-actions"><DiscoverButton label={busy ? 'Sending...' : 'Send demo CSV'} className="run-button" onClick={() => { if (!busy) onDeliver(deal.id, sample); }} /></div>
@@ -241,8 +244,8 @@ function ReceiptPanel({ deal, mode }) {
 
 function TamperPanel({ items }) {
   return <section className="panel">
-    <div className="panel-heading"><span className="section-icon secondary"><LockKeyhole size={19} /></span><div><div className="eyebrow">Proof</div><h2>Tamper checks</h2></div></div>
-    <p className="panel-intro">Isolated demo runs. These cases do not touch real balances, and none of them get paid.</p>
+    <div className="panel-heading"><span className="section-icon secondary"><LockKeyhole size={19} /></span><div><div className="eyebrow">Simulation on sample data</div><h2>Tamper checks</h2></div></div>
+    <p className="panel-intro">Simulation on sample data only. These isolated runs use the built-in sample CSVs and an in-memory ledger; they do not touch real Box files or balances, and none of them get paid.</p>
     {!items && <p className="muted">Running tamper checks...</p>}
     <div className="tamper-list">{items?.map(item => <div className="tamper-card" key={item.id}>
       <div className="tamper-head"><span className={`not-paid ${item.blocked ? '' : 'failed'}`}>{item.paid ? 'Paid' : 'Not paid'}</span><strong>{item.title}</strong></div>
@@ -271,6 +274,7 @@ function App() {
   const [tamper, setTamper] = useState(null);
   const [title, setTitle] = useState('Contact list delivery');
   const [amount, setAmount] = useState('120');
+  const [minContacts, setMinContacts] = useState('3');
   const [sampleCsv, setSampleCsv] = useState(defaultSampleCsv);
   const [headers, setHeaders] = useState([]);
   const [rows, setRows] = useState([]);
@@ -310,19 +314,19 @@ function App() {
   }).catch(err => setError(err.message)); };
 
   const infer = () => run(async () => {
-    const result = await api('/api/rules/infer', { sampleCsv, labels });
+    const result = await api('/api/rules/infer', { sampleCsv, labels, minContacts: Number(minContacts) });
     setPreview(result);
   });
 
   const create = () => run(async () => {
-    const deal = await api('/api/deals', { title, amount: Number(amount), sampleCsv, labels });
+    const deal = await api('/api/deals', { title, amount: Number(amount), minContacts: Number(minContacts), sampleCsv, labels });
     setSelectedId(deal.id);
     setPreview({ rules: deal.rules, explanations: deal.explanations, unexplainedBadRows: deal.unexplainedBadRows });
   });
 
   const approve = (id, role) => run(async () => { await api(`/api/deals/${id}/approve`, { role }); setSelectedId(id); });
   const deliver = (id, sample) => run(async () => { await api('/api/demo/deliver', { dealId: id, sample }); setSelectedId(id); });
-  const reset = () => { if (window.confirm('Reset all local demo balances and deals?')) run(async () => { await api('/api/reset', {}); setSelectedId(null); setPreview(null); setSampleCsv(defaultSampleCsv); const parsed = await api('/api/rules/parse', { sampleCsv: defaultSampleCsv }); setHeaders(parsed.headers); setRows(parsed.rows); setLabels(defaultLabels); }); };
+  const reset = () => { if (window.confirm('Reset all local demo balances and deals?')) run(async () => { await api('/api/reset', {}); setSelectedId(null); setPreview(null); setSampleCsv(defaultSampleCsv); setMinContacts('3'); const parsed = await api('/api/rules/parse', { sampleCsv: defaultSampleCsv }); setHeaders(parsed.headers); setRows(parsed.rows); setLabels(defaultLabels); }); };
 
   const selected = state?.deals.find(deal => deal.id === selectedId) ?? state?.deals[0] ?? null;
 
@@ -337,6 +341,7 @@ function App() {
         <div className="content-grid">
           <div className="main-stack">
             <TeachPanel state={state} busy={busy} title={title} setTitle={setTitle} amount={amount} setAmount={setAmount}
+              minContacts={minContacts} setMinContacts={setMinContacts}
               sampleCsv={sampleCsv} setSampleCsv={setSampleCsv} headers={headers} rows={rows} labels={labels} setLabels={setLabels}
               preview={preview} setPreview={setPreview} onLoadRows={loadRows} onInfer={infer} onCreate={create} />
             {selected?.status === 'draft' && <ApprovalPanel key={`approve-${selected.id}`} deal={selected} busy={busy} onApprove={approve} />}

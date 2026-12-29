@@ -66,7 +66,7 @@ app.post('/api/rules/parse', (req, res) => {
   try { res.json(parseSampleCsv(req.body?.sampleCsv)); } catch (error) { res.status(400).json({ error: error.message }); }
 });
 app.post('/api/rules/infer', (req, res) => {
-  try { res.json(inferRules(req.body?.sampleCsv, req.body?.labels)); } catch (error) { res.status(400).json({ error: error.message }); }
+  try { res.json(inferRules(req.body?.sampleCsv, req.body?.labels, { minContacts: req.body?.minContacts })); } catch (error) { res.status(400).json({ error: error.message }); }
 });
 app.post('/api/deals', async (req, res) => {
   try {

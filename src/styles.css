@@ -59,6 +59,7 @@ h2 { font-size: 23px; line-height: 1.25; letter-spacing: -.85px; font-weight: 71
 .panel-intro { font-size: 14px; line-height: 1.55; color: var(--muted); margin: 15px 0 22px; }
 .field-grid { display: grid; gap: 14px; }
 .field-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.field-grid.three { grid-template-columns: 1.2fr .7fr .7fr; }
 label { display: block; font-size: 13px; font-weight: 650; color: #34433b; }
 input:not([type="checkbox"]), select { width: 100%; min-height: 43px; margin-top: 7px; border: 1px solid #ced7cd; border-radius: 9px; background: #fbfcf9; color: var(--ink); padding: 9px 12px; font-size: 14px; font-weight: 450; }
 input::placeholder { color: #839087; }
@@ -121,7 +122,7 @@ footer span { margin: 0 4px; }
   .brand { font-size: 16px; }
   .brand-mark { width: 34px; height: 34px; }
   .page-heading { align-items: start; flex-direction: column; }
-  .field-grid.two { grid-template-columns: 1fr; }
+  .field-grid.two, .field-grid.three { grid-template-columns: 1fr; }
   .metric-value { font-size: 25px; }
   .metric-value span { font-size: 10px; }
   .metric-label svg { display: none; }

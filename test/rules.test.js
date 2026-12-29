@@ -56,9 +56,29 @@ test('rejects malformed sample teaching input and requires both labels', () => {
   assert.throws(() => inferRules(defaultSampleCsv, ['good']), /Mark every sample row/);
 });
 
+test('buyer minimum contacts appears in rules and rejects a smaller delivery clearly', () => {
+  const { rules, explanations } = inferRules(defaultSampleCsv, defaultSampleLabels, { minContacts: 4 });
+  assert.equal(rules.minContacts, 4);
+  const explanation = explanations.find(item => item.rule === 'minContacts');
+  assert.ok(explanation);
+  assert.match(explanation.title, /Minimum contacts: at least 4/);
+  assert.match(explanation.detail, /at least 4 contact row/);
+  const small = evaluateRules('name,email\nAda,ada@acme.com\nLin,lin@partner.org\n', rules);
+  assert.equal(small.passed, false);
+  const issue = small.issues.find(item => item.rule === 'Minimum contacts');
+  assert.ok(issue);
+  assert.match(issue.message, /Expected at least 4 contact rows, but found 2\. Add 2 more contact row\(s\) and resubmit\./);
+  assert.equal(small.checks.find(check => check.name === 'Minimum contacts').passed, false);
+  const enough = evaluateRules('name,email\nAda,ada@acme.com\nLin,lin@partner.org\nSam,sam@acme.com\nNew,new@acme.com\n', rules);
+  assert.equal(enough.passed, true);
+  assert.match(enough.checks.find(check => check.name === 'Minimum contacts').detail, /4 contact row\(s\), meeting the minimum of 4/);
+  assert.throws(() => inferRules(defaultSampleCsv, defaultSampleLabels, { minContacts: 0 }), /minimum contact count/);
+  assert.throws(() => createDealDraft(initialLedger(), { title: 'No minimum', amount: 100, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels }), /minimum contact count/);
+});
+
 test('draft deals do not lock credits until both sides approve', () => {
   const ledger = initialLedger();
-  const deal = createDealDraft(ledger, { title: 'List', amount: 120, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
+  const deal = createDealDraft(ledger, { title: 'List', amount: 120, minContacts: 3, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
   assert.equal(deal.status, 'draft');
   assert.deepEqual(deal.approvals, { buyer: false, worker: false });
   assert.equal(ledger.buyer, 1000);

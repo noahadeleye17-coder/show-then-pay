@@ -22,6 +22,15 @@ function trimCell(value) {
   return String(value ?? '').trim();
 }
 
+export function normalizeMinContacts(value, { required = false } = {}) {
+  if (value === undefined && !required) return 0;
+  const count = Number(value);
+  if (value === '' || value === null || !Number.isSafeInteger(count) || count < 1 || count > 100000) {
+    throw new Error('Enter a minimum contact count between 1 and 100,000.');
+  }
+  return count;
+}
+
 function domainOf(email) {
   const value = trimCell(email).toLowerCase();
   const at = value.lastIndexOf('@');
@@ -50,7 +59,8 @@ export function parseSampleCsv(text) {
   return { headers, rows: records };
 }
 
-export function inferRules(sampleCsv, labels) {
+export function inferRules(sampleCsv, labels, { minContacts: minContactsInput } = {}) {
+  const minContacts = normalizeMinContacts(minContactsInput);
   const { headers, rows } = parseSampleCsv(sampleCsv);
   if (!Array.isArray(labels) || labels.length !== rows.length) throw new Error('Mark every sample row good or bad.');
   if (labels.some(label => label !== 'good' && label !== 'bad')) throw new Error('Each sample row must be marked good or bad.');
@@ -81,6 +91,15 @@ export function inferRules(sampleCsv, labels) {
       title: `Required fields: ${requiredColumns.join(', ')}`,
       detail: `Every delivered row must have a nonempty value in ${requiredColumns.join(', ')}. ${evidence}`,
       evidenceRows: [...new Set(missingEvidence.length ? missingEvidence.map(item => item.row) : goodIndexes.map(rowNumber))],
+    });
+  }
+
+  if (minContacts > 0) {
+    explanations.push({
+      rule: 'minContacts',
+      title: `Minimum contacts: at least ${minContacts}`,
+      detail: `Each delivery must contain at least ${minContacts} contact row(s). Blank lines are ignored; a smaller delivery fails with a fix list asking for more contacts.`,
+      evidenceRows: [],
     });
   }
 
@@ -158,6 +177,7 @@ export function inferRules(sampleCsv, labels) {
     version: 1,
     emailColumn,
     requiredColumns,
+    minContacts,
     emailFormat,
     uniqueEmails,
     allowedDomains,
@@ -266,6 +286,16 @@ export function evaluateRules(text, rules) {
     });
   }
 
+  const contactCount = rows.filter(row => row.some(cell => trimCell(cell) !== '')).length;
+  const minContacts = Number(rules.minContacts ?? 0);
+  if (Number.isSafeInteger(minContacts) && minContacts > 0 && contactCount < minContacts) {
+    const missing = minContacts - contactCount;
+    issues.push({
+      row: null, column: null, value: String(contactCount), rule: 'Minimum contacts',
+      message: `Expected at least ${minContacts} contact rows, but found ${contactCount}. Add ${missing} more contact row(s) and resubmit.`,
+    });
+  }
+
   const group = (rule, fallback) => {
     const found = issues.filter(issue => issue.rule === rule);
     return { passed: found.length === 0, detail: found.length ? `${found.length} ${fallback} issue(s).` : `All ${fallback} checks passed.`, count: found.length };
@@ -275,6 +305,13 @@ export function evaluateRules(text, rules) {
   if (requiredColumns.length) {
     const result = group('Required fields', 'required field');
     checks.push({ name: 'Required fields', passed: result.passed, detail: result.passed ? `Required fields are filled: ${requiredColumns.join(', ')}.` : `${result.count} required field issue(s).` });
+  }
+  if (Number.isSafeInteger(minContacts) && minContacts > 0) {
+    const result = group('Minimum contacts', 'minimum contact');
+    checks.push({
+      name: 'Minimum contacts', passed: result.passed,
+      detail: result.passed ? `Delivery has ${contactCount} contact row(s), meeting the minimum of ${minContacts}.` : `Delivery has ${contactCount} contact row(s), below the minimum of ${minContacts}.`,
+    });
   }
   if (rules.emailFormat) {
     const result = group('Email format', 'email format');

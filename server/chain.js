@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { parse } from 'csv-parse/sync';
 
 export function sha256Hex(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -51,7 +52,33 @@ export function fileMatchesReceipt(content, receipt) {
   return deliveryHash(content) === expected;
 }
 
-export function isReusedDelivery(deliveryIndex, hash, dealId) {
-  const prior = deliveryIndex?.[hash];
+export function normalizedDeliveryHash(content) {
+  let records;
+  try {
+    records = parse(String(content ?? ''), { bom: true, skip_empty_lines: true, relax_column_count: false });
+  } catch {
+    return null;
+  }
+  if (!records.length) return null;
+  const headers = records[0].map(cell => String(cell ?? '').trim());
+  const emailIndex = headers.findIndex(header => header.toLowerCase() === 'email');
+  const rows = records.slice(1)
+    .map(row => row.map((cell, index) => {
+      const value = String(cell ?? '').trim();
+      return index === emailIndex ? value.toLowerCase() : value;
+    }))
+    .filter(row => row.some(cell => cell !== ''))
+    .map(row => JSON.stringify(row))
+    .sort();
+  return sha256Hex(JSON.stringify({ headers, rows }));
+}
+
+export function deliveryReuseKey(content) {
+  const normalized = normalizedDeliveryHash(content);
+  return normalized ? `rows:${normalized}` : `raw:${deliveryHash(content)}`;
+}
+
+export function isReusedDelivery(deliveryIndex, key, dealId) {
+  const prior = deliveryIndex?.[key];
   return Boolean(prior && prior.dealId !== dealId);
 }

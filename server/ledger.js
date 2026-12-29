@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeChecks, checkCsv } from './checks.js';
-import { inferRules } from './rules.js';
+import { inferRules, normalizeMinContacts } from './rules.js';
 import { verifySealedReceipt } from './chain.js';
 
 export const MAX_ATTEMPTS = 3;
@@ -20,13 +20,29 @@ export function normalizeLedger(raw) {
     ? raw.demoFiles
     : { inbox: [], receipts: [] };
   ledger.receiptChain = Array.isArray(raw.receiptChain) ? raw.receiptChain : [];
-  ledger.deliveryIndex = raw.deliveryIndex && typeof raw.deliveryIndex === 'object' ? raw.deliveryIndex : {};
+  const migratedIndex = {};
+  if (raw.deliveryIndex && typeof raw.deliveryIndex === 'object') {
+    for (const [key, value] of Object.entries(raw.deliveryIndex)) {
+      const migratedKey = value?.normalizedHash ? `rows:${value.normalizedHash}` : (key.startsWith('rows:') || key.startsWith('raw:') ? key : `raw:${key}`);
+      migratedIndex[migratedKey] ??= value;
+    }
+  }
+  ledger.deliveryIndex = migratedIndex;
   for (const deal of ledger.deals) {
     if (!deal || typeof deal !== 'object') continue;
     deal.attempts ??= [];
     deal.attemptHashes ??= [];
+    deal.attemptKeys ??= [];
     deal.fixLists ??= [];
     deal.receipts ??= [];
+    if (deal.attemptKeys.length === 0) {
+      const keys = new Set();
+      for (const receipt of deal.receipts) {
+        if (receipt?.file?.normalizedSha256) keys.add(`rows:${receipt.file.normalizedSha256}`);
+        else if (receipt?.file?.sha256) keys.add(`raw:${receipt.file.sha256}`);
+      }
+      deal.attemptKeys = [...keys];
+    }
     if (deal.approvals && typeof deal.approvals !== 'object') deal.approvals = { buyer: false, worker: false };
     if (deal.approvalsAt && typeof deal.approvalsAt !== 'object') deal.approvalsAt = {};
   }
@@ -50,7 +66,8 @@ export function createDealDraft(ledger, input) {
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > ledger.buyer) throw new Error('Enter an amount within the available buyer balance.');
   const title = String(input.title ?? '').trim();
   if (!title || title.length > 100) throw new Error('Enter a deal name of up to 100 characters.');
-  const { rules, explanations, unexplainedBadRows } = inferRules(input.sampleCsv, input.labels);
+  const minContacts = normalizeMinContacts(input.minContacts, { required: true });
+  const { rules, explanations, unexplainedBadRows } = inferRules(input.sampleCsv, input.labels, { minContacts });
   const now = new Date().toISOString();
   const deal = {
     id: randomUUID(),
@@ -66,6 +83,7 @@ export function createDealDraft(ledger, input) {
     approvalsAt: {},
     attempts: [],
     attemptHashes: [],
+    attemptKeys: [],
     fixLists: [],
     receipts: [],
     createdAt: now,
@@ -109,7 +127,10 @@ export function recordAttempt(ledger, dealId, { receipt, receiptFile, fixListFil
   if (receipt.attempt !== attempt || attempt > MAX_ATTEMPTS) throw new Error('Attempt number does not match this deal.');
   const hash = receipt.file?.sha256;
   if (!hash) throw new Error('Receipt is missing the delivery hash.');
-  if (deal.attemptHashes?.includes(hash)) throw new Error('This delivery was already recorded.');
+  const normalizedHash = receipt.file?.normalizedSha256 ?? null;
+  const reuseKey = normalizedHash ? `rows:${normalizedHash}` : `raw:${hash}`;
+  deal.attemptKeys ??= [];
+  if (deal.attemptHashes?.includes(hash) || deal.attemptKeys.includes(reuseKey)) throw new Error('This delivery was already recorded.');
   if (receipt.outcome === 'released' && !receipt.report?.passed) throw new Error('Cannot release for a failed report.');
   if (receipt.outcome !== 'released' && receipt.report?.passed) throw new Error('Cannot fail a passing report.');
   if (receipt.outcome === 'refunded' && attempt < MAX_ATTEMPTS) throw new Error('Refund requires the final attempt.');
@@ -122,11 +143,12 @@ export function recordAttempt(ledger, dealId, { receipt, receiptFile, fixListFil
     dealId: deal.id,
     attempt,
     fileHash: hash,
+    normalizedFileHash: normalizedHash,
     receiptFile: receiptFile?.name ?? null,
   });
   ledger.deliveryIndex ??= {};
-  if (!ledger.deliveryIndex[hash]) {
-    ledger.deliveryIndex[hash] = { dealId: deal.id, attempt, receiptHash: receipt.receiptHash, at: receipt.settledAt };
+  if (!ledger.deliveryIndex[reuseKey]) {
+    ledger.deliveryIndex[reuseKey] = { dealId: deal.id, attempt, fileHash: hash, normalizedHash, receiptHash: receipt.receiptHash, at: receipt.settledAt };
   }
   deal.attempts ??= [];
   deal.attemptHashes ??= [];
@@ -136,6 +158,8 @@ export function recordAttempt(ledger, dealId, { receipt, receiptFile, fixListFil
     attempt,
     fileId: receipt.file.id,
     fileHash: hash,
+    normalizedFileHash: normalizedHash,
+    reuseKey,
     outcome: receipt.outcome,
     checkedAt: receipt.settledAt,
     receiptFile: receiptFile?.name ?? null,
@@ -145,6 +169,7 @@ export function recordAttempt(ledger, dealId, { receipt, receiptFile, fixListFil
     issueCount: receipt.report?.issues?.length ?? 0,
   });
   deal.attemptHashes.push(hash);
+  deal.attemptKeys.push(reuseKey);
   deal.receipts.push(receipt);
   deal.receipt = receipt;
   deal.receiptLocation = `receipt:${receiptFile?.id ?? ''}`;

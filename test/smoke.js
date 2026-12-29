@@ -1,4 +1,4 @@
-﻿import { spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -56,13 +56,15 @@ try {
 
   const parsed = await request('/api/rules/parse', { sampleCsv: defaultSampleCsv });
   assert.deepEqual(parsed.headers, ['name', 'email']);
-  const inferred = await request('/api/rules/infer', { sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
+  const inferred = await request('/api/rules/infer', { sampleCsv: defaultSampleCsv, labels: defaultSampleLabels, minContacts: 3 });
+  assert.equal(inferred.rules.minContacts, 3);
   assert.equal(inferred.rules.emailFormat, true);
   assert.equal(inferred.rules.uniqueEmails, true);
   assert.deepEqual(inferred.rules.allowedDomains, ['acme.com', 'partner.org']);
   assert.equal(inferred.unexplainedBadRows.length, 0);
+  assert.equal(inferred.explanations.some(item => item.rule === 'minContacts'), true);
 
-  const payload = { title: 'Contact list delivery', amount: 120, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels };
+  const payload = { title: 'Contact list delivery', amount: 120, minContacts: 3, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels };
   const first = await request('/api/deals', payload);
   assert.equal(first.status, 'draft');
   await request(`/api/deals/${first.id}/approve`, { role: 'buyer' });

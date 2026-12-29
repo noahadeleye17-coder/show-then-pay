@@ -7,7 +7,7 @@ import { deliveryHash, fileMatchesReceipt } from './chain.js';
 const folders = { inboxId: 'inbox', receiptsId: 'receipts' };
 
 function draft(ledger, title) {
-  const deal = createDealDraft(ledger, { title, amount: 100, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
+  const deal = createDealDraft(ledger, { title, amount: 100, minContacts: 3, sampleCsv: defaultSampleCsv, labels: defaultSampleLabels });
   approveDeal(ledger, deal.id, 'buyer');
   approveDeal(ledger, deal.id, 'worker');
   return deal;
@@ -45,18 +45,19 @@ export async function buildTamperDemo() {
   await runAgentCycle(reuseLedger, demoClient(reuseLedger), folders);
   const workerBeforeReuse = reuseLedger.worker;
   const secondDeal = draft(reuseLedger, 'Second order');
-  pushDelivery(reuseLedger, secondDeal.id, samples.passing);
+  const normalizedReuse = 'name,email\n\n Lin , LIN@PARTNER.ORG \nAda,  ada@ACME.COM  \nSam,sam@acme.com\n';
+  pushDelivery(reuseLedger, secondDeal.id, normalizedReuse);
   await runAgentCycle(reuseLedger, demoClient(reuseLedger), folders);
   const reusedBlocked = secondDeal.status !== 'released'
     && reuseLedger.worker === workerBeforeReuse
     && secondDeal.attempts?.[0]?.outcome === 'needs_fix';
   const reusedDelivery = {
     id: 'reused-delivery',
-    title: 'Reused old delivery',
+    title: 'Reused delivery with reordered rows',
     paid: false,
     blocked: reusedBlocked,
     detail: reusedBlocked
-      ? 'Blocked: this exact file hash was already delivered for the first order. The second order is not paid and receives a fix list.'
+      ? 'Blocked: the normalized rows were already delivered for the first order after trimming cells, lowercasing emails, ignoring blank lines and ignoring row order. The second order is not paid and receives a fix list.'
       : 'Unexpected result: reused delivery was not blocked.',
   };
 

@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { ensureFixList, ensureReceipt, MAX_CSV_BYTES } from './box.js';
 import { MAX_ATTEMPTS, recordAttempt } from './ledger.js';
 import { evaluateRules } from './rules.js';
-import { isReusedDelivery, sealReceipt, sha256Hex, verifySealedReceipt } from './chain.js';
+import { isReusedDelivery, normalizedDeliveryHash, sealReceipt, sha256Hex, verifySealedReceipt } from './chain.js';
 
 export const samples = {
   passing: 'name,email\nAda,ada@acme.com\nLin,lin@partner.org\nSam,sam@acme.com\n',
   failing: 'name,email\nAda,ada@acme.com\nLin,ada@acme.com\nSam,not-an-email\n',
   failingMissing: 'name,email\nAda,ada@acme.com\nLin,\nSam,sam@acme.com\n',
   failingDomain: 'name,email\nAda,ada@acme.com\nLin,lin@spam.example\nSam,sam@acme.com\n',
+  small: 'name,email\nAda,ada@acme.com\nLin,lin@partner.org\n',
 };
 
 export function demoClient(ledger) {
@@ -55,6 +56,7 @@ function effectiveRules(deal) {
     version: 1,
     emailColumn: columns.find(column => column.toLowerCase() === 'email') ?? null,
     requiredColumns: columns,
+    minContacts: Number(deal.checks?.minRows ?? 0),
     emailFormat: Boolean(deal.checks?.validEmails),
     uniqueEmails: Boolean(deal.checks?.uniqueEmails),
     allowedDomains: [],
@@ -66,13 +68,13 @@ function reusedDeliveryReport() {
   return {
     passed: false,
     rowCount: 0,
-    checks: [{ name: 'Reused delivery', passed: false, detail: 'This exact file was already delivered for another deal.' }],
+    checks: [{ name: 'Reused delivery', passed: false, detail: 'These normalized rows were already delivered for another deal.' }],
     issues: [{
       row: null,
       column: null,
       value: '',
       rule: 'Reused delivery',
-      message: 'This exact file was already delivered for another deal. Reusing an old delivery does not earn credits.',
+      message: 'These rows match an earlier delivery after trimming cells, lowercasing emails, ignoring blank lines and ignoring row order. Reusing an old delivery does not earn credits.',
     }],
   };
 }
@@ -109,14 +111,18 @@ export async function runAgentCycle(ledger, client, { inboxId, receiptsId, onPha
         continue;
       }
       const hash = sha256Hex(csv);
+      const normalizedHash = normalizedDeliveryHash(csv);
+      const reuseKey = normalizedHash ? `rows:${normalizedHash}` : `raw:${hash}`;
       deal.attemptHashes ??= [];
-      if (deal.attemptHashes.includes(hash)) {
+      deal.attemptKeys ??= [];
+      if (deal.attemptHashes.includes(hash) || deal.attemptKeys.includes(reuseKey)) {
         if (deal.watch?.state !== 'needs_fix') deal.watch = { state: 'watching', checkedAt: new Date().toISOString() };
         continue;
       }
       const attempt = (deal.attempts?.length ?? 0) + 1;
       if (attempt > MAX_ATTEMPTS) continue;
-      const reused = isReusedDelivery(ledger.deliveryIndex, hash, deal.id);
+      const reused = isReusedDelivery(ledger.deliveryIndex, reuseKey, deal.id)
+        || isReusedDelivery(ledger.deliveryIndex, `raw:${hash}`, deal.id);
       const report = reused ? reusedDeliveryReport() : evaluateRules(csv, effectiveRules(deal));
       const passed = report.passed;
       const outcome = passed ? 'released' : attempt >= MAX_ATTEMPTS ? 'refunded' : 'needs_fix';
@@ -151,7 +157,10 @@ export async function runAgentCycle(ledger, client, { inboxId, receiptsId, onPha
         attemptsRemaining: MAX_ATTEMPTS - attempt,
         report,
         source: `delivery:${file.id}`,
-        file: { id: String(file.id), name: file.name, size: Buffer.byteLength(csv), sha256: hash },
+        file: {
+          id: String(file.id), name: file.name, size: Buffer.byteLength(csv), sha256: hash,
+          ...(normalizedHash ? { normalizedSha256: normalizedHash } : {}),
+        },
         fixList: fixList ? { fileName: fixFileName, issuesCount: fixList.issues.length } : null,
         settledAt: checkedAt,
       };
