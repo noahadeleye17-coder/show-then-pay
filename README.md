@@ -1,6 +1,6 @@
 # Show, Then Pay
 
-A Fly Hack-mas agent for pretend-credit CSV escrow. A buyer locks credits and chooses fixed checks. The agent watches an Inbox for the deal's CSV, checks it, releases or refunds credits, and saves a JSON receipt.
+A Fly Hack-mas agent for pretend-credit CSV escrow. A buyer and worker agree on plain rules inferred from labeled sample rows. Credits lock only after both approve. The agent watches an Inbox, checks each delivery against those rules, gives a fix list for failed attempts, and releases or refunds after at most three attempts. Every checked file gets a SHA-256 hash and a chained JSON receipt.
 
 ## Local demo
 
@@ -20,7 +20,24 @@ $env:NODE_ENV = 'production'
 npm start
 ```
 
-Open `http://localhost:3000`. Lock a deal and send a passing or failing demo CSV. The agent settles it automatically. Reset demo restores the opening balances. The file-backed ledger is stored in `data/ledger.json` unless `DATA_DIR` is set.
+Open `http://localhost:3000`. The page walks through four steps:
+
+1. **Teach by example.** Edit the sample CSV, load the rows, and mark each row Good or Bad. `Infer rules` turns the labels into fixed rules with plain explanations and no model or API key. If a Bad example is not explained by the inferred rules, the page says so before a deal is created.
+2. **Approve the rules.** `Send rules for approval` creates a draft deal. Credits do not move. Buyer and worker each approve; only the second approval locks credits.
+3. **Deliver and fix.** In local demo mode, choose a passing or failing sample CSV and send it. A failed delivery gets a fix list and keeps the deal locked. After three failed attempts the buyer is refunded.
+4. **Receipt and chain.** Each checked attempt records the file name, file hash, attempt number, outcome, and receipt hash linked to the previous receipt in the ledger.
+
+The **Tamper checks** panel runs isolated demo cases that never touch balances: a changed file fails its recorded hash, a reused old delivery is blocked, and a `pay me` / formula-like cell stays plain text and is checked as CSV data. Reset demo restores the opening balances. The file-backed ledger is stored in `data/ledger.json` unless `DATA_DIR` is set.
+
+## Rules inferred from examples
+
+- Required fields: columns that are nonempty in every Good row.
+- Email format: turned on when every Good email is valid and at least one Bad row has an invalid email.
+- Unique emails: turned on when Good emails are unique and a Bad row duplicates an email from the examples.
+- Allowed email domains: if Good examples use one or two domains and Bad examples use another, only the Good domains are allowed.
+- Blocked email domains: if Good examples span more than two domains and Bad examples use another, those Bad-only domains are blocked.
+
+The default sample produces required `name` and `email`, email format, unique emails, and allowed domains `acme.com` and `partner.org`. Every rejection cites a rule and row. Rules are evaluated as data with `csv-parse/sync`; no cell is executed.
 
 ## Box on a Sprite
 
@@ -41,14 +58,24 @@ Use two Box test folders, Inbox and Receipts. Configure the following environmen
 | `PORT` | `8080` on the Sprite HTTP service |
 | `POLL_INTERVAL_MS` | Optional polling interval, at least 5000 ms, default 15000 ms |
 
-With a sample CSV in the test Inbox, run `npm run box:smoke` on the Sprite with those variables set. This lists the Inbox, downloads a sample CSV, and uploads a connector-check receipt to Receipts. It does not print CSV contents. The live Box check requires a connected account and has not been verified by the automated local tests.
+With a sample CSV in the test Inbox, `npm run box:smoke` lists Inbox, downloads a sample CSV, and uploads a connector-check receipt to Receipts. It does not print CSV contents. Automated tests use simulated Box and demo Inbox clients; the live connector smoke check requires the real Box connection on the Sprite.
 
-For a deal, place a CSV named exactly `<deal-id>.csv` in Inbox. The UI shows the filename and the agent's current state. The agent checks the file size before downloading, with a 5 MB limit. A receipt is named `receipt-<deal-id>.json`. On retry, an existing receipt is reused only when its deal details and verdict match. A conflicting receipt leaves the deal locked for review.
+For a real deal, place a CSV named exactly `<deal-id>.csv` in Inbox. Inbox is read-only for the app; Receipts is the only write destination. The UI shows the filename, polling state, and attempt count. The agent checks file metadata and size before downloading, with a 5 MB limit. The newest matching file by Box `modified_at`/`created_at` is selected.
 
-To preview a staged build on `hackmas`, start it with `NODE_ENV=production` and `PORT=8080`. Keep the Sprite URL private. Stop the Sprite when idle with `flyctl sprites stop hackmas --cold`.
+Retry behavior:
 
-## Scope
+- Attempts are numbered 1 to 3. Re-polling the same file hash does not consume another attempt.
+- A failed attempt writes `fixes-<deal-id>-attempt-<n>.json` and `receipt-<deal-id>-attempt-<n>.json` to Receipts.
+- The third failed attempt refunds the buyer and writes the final refund receipt.
+- A file hash already delivered by another deal is rejected as `Reused delivery`.
+- Receipts form a chain: each has an incrementing `sequence`, the previous receipt's `receiptHash` as `prevHash` (genesis `null`), and its own `receiptHash`. The agent verifies the saved receipt hash and chain before recording the attempt.
+- Receipt files are reused only when the stored content matches, ignoring timestamps. A conflicting file on Box leaves the deal locked for review.
+- A changed or re-uploaded file with a different hash is caught by comparing its content hash to the recorded file hash. The Tamper checks panel demonstrates this locally.
 
-Credits are simulated. The ledger is a single-process, file-backed demo store. CSV values are data and are never executed. Box failures leave deals locked for a later retry. The local demo uses an in-process Inbox and Receipts simulation.
+To preview a staged build on `hackmas`, start it with `NODE_ENV=production` and `PORT=8080`. Keep the Sprite URL private; do not make the service public. Stop the Sprite when idle with `flyctl sprites stop hackmas --cold`.
+
+## Scope and limits
+
+Credits are simulated. The ledger is a single-process, file-backed demo store. Buyer and worker approvals are demo role buttons, not authenticated accounts. Tamper checks run in isolated in-memory scenario ledgers. CSV values are data and are never executed. Box failures leave deals locked for a later retry. Legacy receipts from before chained receipts are still downloadable and shown as not chained.
 
 The interface includes the ObsidianUI Discover Button. Its MIT notice is in `THIRD_PARTY_LICENSES.txt`.
