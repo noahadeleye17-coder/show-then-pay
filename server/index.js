@@ -14,6 +14,7 @@ const number = (name, fallback) => Number(process.env[name]) > 0 ? Number(proces
 const DEALS_PER_VISITOR = number('DEALS_PER_VISITOR', 30);
 const BOX_SENDS_PER_VISITOR = number('BOX_SENDS_PER_VISITOR', 20);
 const MAX_ROWS = 100;
+const BOX_WAIT_MS = number('BOX_WAIT_MS', 180000);
 
 const dataDir = resolve(process.env.DATA_DIR || 'data');
 await mkdir(dataDir, { recursive: true });
@@ -31,16 +32,51 @@ let polling = false;
 let pollRequested = false;
 let quickPoll = null;
 
-// Opening the workspace wakes the Box connection in the background, so it is ready by the time a file is sent.
+// The connector's Box login lasts about an hour. After it expires, requests fail for up to a minute or so while
+// the gateway renews it. Opening the site starts that early, and files sent meanwhile wait in a queue.
+let boxWaking = false;
 let lastWarm = 0;
+async function listInbox() {
+  try {
+    const files = await box.listFolder(inboxId);
+    boxWaking = false;
+    return files;
+  } catch (error) {
+    boxWaking = true;
+    throw error;
+  }
+}
 async function warmBox() {
   if (!boxMode || Date.now() - lastWarm < 5 * 60 * 1000) return;
   lastWarm = Date.now();
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try { await box.listFolder(inboxId); return; }
-    catch (error) { console.error(`Box is not ready: ${error.message}`); }
+  while (Date.now() - lastWarm < BOX_WAIT_MS) {
+    try { await listInbox(); return; }
+    catch (error) {
+      console.error(`Box is not ready: ${error.message}`);
+      await new Promise(resolve => setTimeout(resolve, 3000));
+    }
   }
   lastWarm = 0;
+}
+
+// Puts one queued file in the Box Inbox. A file that has waited too long is dropped and not counted.
+async function sendQueued(next, usage, boxReady) {
+  for (const deal of next.deals.filter(item => item.outbox && item.status === 'locked')) {
+    let failure = { boxStatus: 500 };
+    if (boxReady) {
+      try {
+        await deliverToBox(box, inboxId, deal, deal.outbox.csv);
+        delete deal.outbox;
+        deal.sentAt = new Date().toISOString();
+        continue;
+      } catch (error) { failure = error; console.error(`Box delivery failed: ${error.message}`); }
+    }
+    const temporary = !failure.boxStatus || failure.boxStatus >= 500;
+    if (temporary && Date.now() - Date.parse(deal.outbox.at) < BOX_WAIT_MS) continue;
+    delete deal.outbox;
+    usage.sends = Math.max(0, usage.sends - 1);
+    deal.watch = { state: deal.attempts?.length ? 'needs_fix' : 'watching', message: 'Box did not accept that file, so it was not counted. Please send it again.' };
+  }
 }
 
 // One folder listing serves every workspace, so more visitors do not mean more Box requests.
@@ -50,7 +86,17 @@ async function pollAgent() {
   if (!waiting.length) return;
   polling = true;
   try {
-    const inbox = boxMode ? await box.listFolder(inboxId) : null;
+    const queued = waiting.filter(([, visitor]) => visitor.ledger.deals.some(deal => deal.outbox));
+    let inbox = null;
+    if (boxMode) {
+      try { inbox = await listInbox(); }
+      catch (error) { console.error(`Inbox check failed: ${error.message}`); }
+      for (const [key] of queued) {
+        await store.change(key, (next, usage) => sendQueued(next, usage, Boolean(inbox))).catch(error => console.error(`Queue failed: ${error.message}`));
+      }
+      if (!inbox) return;
+      if (queued.length) inbox = await listInbox();
+    }
     for (const [key, visitor] of waiting) {
       if (!hasNewDelivery(visitor.ledger, inbox ?? visitor.ledger.demoFiles.inbox)) continue;
       await store.change(key, next => runAgentCycle(next, boxMode ? { ...box, listFolder: id => id === inboxId ? inbox : box.listFolder(id) } : demoClient(next), {
@@ -68,7 +114,7 @@ async function pollAgent() {
     }
   }
 }
-const isChecking = deal => Boolean(deal.status === 'locked' && deal.sentAt && Date.now() - Date.parse(deal.sentAt) < 60000);
+const isChecking = deal => Boolean(deal.status === 'locked' && (deal.outbox || (deal.sentAt && Date.now() - Date.parse(deal.sentAt) < 60000)));
 const pollInterval = Math.max(5000, Number(process.env.POLL_INTERVAL_MS) || 15000);
 setInterval(pollAgent, pollInterval).unref();
 
@@ -95,8 +141,9 @@ app.get('/api/state', (req, res) => {
   res.json({
     buyer: ledger.buyer, worker: ledger.worker, mode: boxMode ? 'box' : 'demo',
     sendsLeft: boxMode ? Math.max(0, BOX_SENDS_PER_VISITOR - store.usage(req.visitor).sends) : null,
-    deals: ledger.deals.map(deal => ({
-      ...deal, checking: isChecking(deal),
+    boxWaking,
+    deals: ledger.deals.map(({ outbox, ...deal }) => ({
+      ...deal, queued: Boolean(outbox), checking: isChecking({ ...deal, outbox }),
       ...(activity.has(deal.id) ? { watch: { state: activity.get(deal.id) } } : {}),
     })),
   });
@@ -125,14 +172,12 @@ app.post('/api/deals/:id/send', route(async (req, res) => {
     if (boxMode) {
       if (usage.sends >= BOX_SENDS_PER_VISITOR) throw new LimitError(`This demo allows ${BOX_SENDS_PER_VISITOR} Box deliveries a day for each visitor.`);
       await budget.take(clientIp(req));
-      try { await deliverToBox(box, inboxId, deal, csv); }
-      catch (error) {
-        console.error(`Box delivery failed: ${error.message}`);
-        throw new LimitError('Box did not accept the file. Try again in a moment.', 502);
-      }
       usage.sends++;
-    } else addDemoDelivery(next, deal.id, req.body.sample, csv);
-    deal.sentAt = new Date().toISOString();
+      deal.outbox = { csv, at: new Date().toISOString() };
+    } else {
+      addDemoDelivery(next, deal.id, req.body.sample, csv);
+      deal.sentAt = new Date().toISOString();
+    }
   });
   res.json({ ok: true });
   setImmediate(pollAgent);
@@ -159,6 +204,7 @@ app.use('/api', (error, _req, res, _next) => {
 });
 
 if (process.env.NODE_ENV === 'production') {
+  app.get(['/', '/workspace'], (_req, _res, next) => { warmBox(); next(); });
   app.use(express.static(resolve('dist')));
   app.get('/{*path}', (_req, res) => res.sendFile(resolve('dist/index.html')));
 } else {

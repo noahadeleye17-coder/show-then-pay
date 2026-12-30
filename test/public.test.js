@@ -97,10 +97,10 @@ test('an upload that was saved but reported as failed becomes a new version', as
 // A small stand-in for the Box API behind the connector gateway.
 function fakeBox() {
   const files = [];
-  const calls = { list: 0, broken: false, expired: 0 };
+  const calls = { list: 0, broken: false };
   const server = createServer(async (req, res) => {
     const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
-    if (calls.broken || calls.expired-- > 0) return send(500, {});
+    if (calls.broken) return send(500, {});
     const url = new URL(req.url, 'http://box');
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -132,7 +132,7 @@ test('two visitors send samples through Box, resubmit, get paid and hit their li
   const box = await fakeBox();
   const dir = await mkdtemp(join(tmpdir(), 'azukari-box-'));
   const child = spawn(process.execPath, ['server/index.js'], {
-    env: { ...process.env, NODE_ENV: 'production', PORT: '0', DATA_DIR: dir, BOX_GATEWAY_URL: box.url, BOX_INBOX_FOLDER_ID: '11', BOX_RECEIPTS_FOLDER_ID: '22', BOX_SENDS_PER_VISITOR: '2', BOX_RETRY_DELAYS_MS: '20,20,20' },
+    env: { ...process.env, NODE_ENV: 'production', PORT: '0', DATA_DIR: dir, BOX_GATEWAY_URL: box.url, BOX_INBOX_FOLDER_ID: '11', BOX_RECEIPTS_FOLDER_ID: '22', BOX_SENDS_PER_VISITOR: '2', BOX_RETRY_DELAYS_MS: '20', BOX_WAIT_MS: '1500' },
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   try {
@@ -182,13 +182,19 @@ test('two visitors send samples through Box, resubmit, get paid and hit their li
     assert.match(limited.body.error, /2 Box deliveries a day/);
 
     box.calls.broken = true;
-    const failed = await two(`/api/deals/${second}/send`, { sample: 'passing' });
-    assert.equal(failed.status, 502);
-    assert.doesNotMatch(failed.body.error, /500|http/);
+    assert.equal((await two(`/api/deals/${second}/send`, { sample: 'passing' })).status, 200, 'the file is queued while Box is down');
+    const find = async () => { const { body } = await two('/api/state'); return { ...body, deal: body.deals.find(item => item.id === second) }; };
+    const until = async check => { for (let i = 0; i < 200; i++) { const now = await find(); if (check(now)) return now; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('Timed out.'); };
+    let now = await until(item => item.boxWaking);
+    assert.equal(now.deal.queued, true);
+    assert.equal(now.deal.outbox, undefined);
+    now = await until(item => !item.deal.queued);
+    assert.match(now.deal.watch.message, /send it again/);
+    assert.equal(now.sendsLeft, 2, 'a file Box never took is not counted');
+    assert.equal((await two(`/api/deals/${second}/send`, { sample: 'passing' })).status, 200);
+    await until(item => item.boxWaking);
     box.calls.broken = false;
-    box.calls.expired = 2;
-    assert.equal((await two(`/api/deals/${second}/send`, { sample: 'passing' })).status, 200, 'a short outage is hidden from the visitor');
-    assert.equal((await attempts(two, second, 1)).status, 'released', 'both visitors can be paid');
+    assert.equal((await attempts(two, second, 1)).status, 'released', 'the queued file goes in by itself once Box is back');
   } finally {
     child.removeAllListeners('exit');
     if (child.exitCode === null) { child.kill(); await new Promise(resolve => child.once('exit', resolve)); }

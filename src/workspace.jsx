@@ -251,12 +251,12 @@ function FixList({ receipt, rules, mode, pulse = false }) {
   </div>;
 }
 
-function DeliveryPanel({ deal, mode, sendsLeft, busy, onDeliver }) {
+function DeliveryPanel({ deal, mode, sendsLeft, boxWaking, busy, onDeliver }) {
   const [sample, setSample] = useState(deal.attempts?.length ? 'passing' : 'failing');
   const [copyState, setCopyState] = useState('idle');
   const phase = deal.checking ? 'checking' : deal.watch?.state ?? 'watching';
   const working = busy || deal.checking;
-  const phaseLabel = phase === 'checking' ? 'Checking delivery' : phase === 'retrying' ? 'Retrying' : phase === 'waiting' ? 'Waiting for a valid file' : phase === 'needs_fix' ? 'Fix needed, watching for resubmission' : 'Watching Inbox';
+  const phaseLabel = deal.queued ? (boxWaking ? 'Waking up Box' : 'Sending to Box') : phase === 'checking' ? 'Checking delivery' : phase === 'retrying' ? 'Retrying' : phase === 'waiting' ? 'Waiting for a valid file' : phase === 'needs_fix' ? 'Fix needed, watching for resubmission' : 'Watching Inbox';
   const attempts = deal.attempts?.length ?? 0;
   const filename = `${deal.id}.csv`;
   async function copyFilename() {
@@ -268,7 +268,8 @@ function DeliveryPanel({ deal, mode, sendsLeft, busy, onDeliver }) {
     <p className="step-intro"><strong>{deal.title}</strong> has {number(deal.amount)} credits locked. Attempts used: {attempts} of 3. A failed attempt gets a fix list; the third failure refunds the buyer.</p>
     <div className="watch-note">
       <div className="watch-head"><span className={`watch-dot ${phase}`} aria-hidden="true" /><strong>{phaseLabel}</strong></div>
-      <p>{deal.checking ? (mode === 'box' ? 'Your file is in the Box Inbox. The agent is reading it back and checking every row.' : 'The agent is checking every row.')
+      <p>{deal.queued ? (boxWaking ? 'The Box connection was asleep and is waking up. Your file is queued and goes in by itself, usually within a minute or so.' : 'Putting your file in the Box Inbox.')
+        : deal.checking ? (mode === 'box' ? 'Your file is in the Box Inbox. The agent is reading it back and checking every row.' : 'The agent is checking every row.')
         : deal.watch?.message ?? (mode === 'box' ? 'Send a sample below. The agent puts it in a real Box folder, reads it back, checks it and saves the receipt to Box.' : 'Send a sample file below to simulate a Box Inbox delivery.')}</p>
     </div>
     <AttemptMeter deal={deal} />
@@ -474,7 +475,7 @@ export default function WorkspaceApp() {
               sampleCsv={sampleCsv} setSampleCsv={value => { setSampleCsv(value); setPreview(null); }} headers={headers} rows={rows} labels={labels} setLabels={setLabels}
               preview={preview} onLoadRows={loadRows} onInfer={infer} onCreate={create} />}
             {step === 'approve' && <ApprovalPanel key={`approve-${selected.id}`} deal={selected} busy={busy} onApprove={approve} />}
-            {step === 'deliver' && <DeliveryPanel key={`deliver-${selected.id}`} deal={selected} mode={state.mode} sendsLeft={state.sendsLeft} busy={busy} onDeliver={deliver} />}
+            {step === 'deliver' && <DeliveryPanel key={`deliver-${selected.id}`} deal={selected} mode={state.mode} sendsLeft={state.sendsLeft} boxWaking={state.boxWaking} busy={busy} onDeliver={deliver} />}
             {step === 'result' && <ResultPanel key={`result-${selected.id}-${selected.status}`} deal={selected} mode={state.mode} />}
           </> : <TamperChecksPanel items={tamper} />}
         </div>

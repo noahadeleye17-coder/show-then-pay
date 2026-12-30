@@ -92,6 +92,7 @@ The demo is meant to be tried by strangers, so:
 - Each browser gets its own private workspace with 1,000 pretend credits. Nobody can see or change yours.
 - Visitors can only send the app's own sample files, never their own uploads.
 - Box deliveries are capped per visitor, per network and per day. The caps are saved, so a restart doesn't reset them.
+- If the Box login has just expired, files wait in a queue and go in by themselves once Box is back.
 - One folder check serves every visitor, and an open page stops asking for updates when nothing can change.
 
 ## 6. Trying to cheat it

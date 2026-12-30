@@ -12,9 +12,8 @@ function numericId(id) {
   return String(id);
 }
 
-// The connector's Box login lasts about an hour. The first request after it expires can fail with a 500 while
-// the gateway renews it, so server errors are retried before a visitor sees them.
-const RETRY_DELAYS = (process.env.BOX_RETRY_DELAYS_MS ?? '1000,2000,4000,6000,8000').split(',').map(Number);
+// Short retries for a passing server error. Longer outages are handled by the queue in index.js.
+const RETRY_DELAYS = (process.env.BOX_RETRY_DELAYS_MS ?? '1000,2000').split(',').map(Number);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export function createBoxClient(baseUrl = process.env.BOX_GATEWAY_URL, fetcher = fetch, retryDelays = RETRY_DELAYS) {
