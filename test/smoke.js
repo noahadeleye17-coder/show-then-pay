@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import assert from 'node:assert/strict';
 import { defaultSampleCsv, defaultSampleLabels } from '../server/rules.js';
 
-const directory = await mkdtemp(join(tmpdir(), 'show-then-pay-smoke-'));
+const directory = await mkdtemp(join(tmpdir(), 'azukari-smoke-'));
 const port = await new Promise((resolve, reject) => {
   const probe = createServer();
   probe.once('error', reject);
@@ -52,7 +52,7 @@ try {
   const page = await fetch(base);
   assert.equal(page.ok, true);
   const pageText = await page.text();
-  assert.match(pageText, /Show, Then Pay/);
+  assert.match(pageText, /Azukari/);
 
   const parsed = await request('/api/rules/parse', { sampleCsv: defaultSampleCsv });
   assert.deepEqual(parsed.headers, ['name', 'email']);

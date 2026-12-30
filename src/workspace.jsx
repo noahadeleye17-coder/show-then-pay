@@ -30,7 +30,7 @@ async function api(path, body) {
 }
 
 function Brand() {
-  return <div className="brand"><img className="brand-mark" src="/logo.svg" alt="" aria-hidden="true" /><span>Show, Then Pay</span></div>;
+  return <div className="brand"><img className="brand-mark" src="/logo.svg" alt="" aria-hidden="true" /><span>Azukari</span></div>;
 }
 
 function Status({ status }) {
@@ -235,7 +235,7 @@ function FixList({ receipt, rules, mode, pulse = false }) {
   const remaining = receipt.attemptsRemaining ?? Math.max(0, 3 - (receipt.attempt ?? 3));
   return <div className={`fix-list ${pulse ? 'coral-pulse' : ''}`}>
     <div className="fix-heading"><XCircle size={20} aria-hidden="true" /><div><strong>Fix list for attempt {receipt.attempt ?? 1} of {receipt.attemptsAllowed ?? 3}</strong>
-      <p>{receipt.outcome === 'refunded' ? 'Final attempt failed. Credits were refunded to the buyer.' : `${remaining} attempt(s) remaining after this one. Saved to ${mode === 'box' ? 'Box Receipts' : 'local demo receipts'}${receipt.fixList?.fileName ? ` as ${receipt.fixList.fileName}` : ''}.`}</p></div></div>
+      <p>{receipt.outcome === 'refunded' ? 'Final attempt failed. Credits were refunded to the buyer.' : `${remaining} ${remaining === 1 ? 'attempt' : 'attempts'} left. Saved to ${mode === 'box' ? 'Box Receipts' : 'local demo receipts'}${receipt.fixList?.fileName ? ` as ${receipt.fixList.fileName}` : ''}.`}</p></div></div>
     <div className="issue-list">
       {receipt.report.issues.map((issue, index) => <article className="issue-card" key={`${issue.rule}-${issue.row ?? 'file'}-${issue.column ?? 'all'}-${index}`}>
         <div className="issue-meta">
@@ -416,7 +416,7 @@ export default function WorkspaceApp() {
 
   return <div className="app-shell">
     <header className="topbar"><div className="top-inner">
-      <a className="workspace-home" href="/" aria-label="Show, Then Pay home"><Brand /></a>
+      <a className="workspace-home" href="/" aria-label="Azukari home"><Brand /></a>
       <div className="top-meta">
         <span className="mode"><i aria-hidden="true" />{state?.mode === 'box' ? 'Box connected' : 'Local demo'}</span>
         {state?.mode === 'demo' && <button className="reset" type="button" disabled={busy} onClick={reset}><RotateCcw size={15} aria-hidden="true" /> Reset demo</button>}

@@ -137,7 +137,7 @@ strong { font-weight: 650; }
 .money-station { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 12px 10px 50px; text-align: center; }
 .station-label { color: var(--muted); font-size: 13px; font-weight: 650; }
 .money-station.active .station-label { color: var(--text); }
-.station-value { color: var(--text); font-size: clamp(24px, 2.7vw, 35px); line-height: 1.05; font-weight: 700; letter-spacing: -0.035em; font-variant-numeric: tabular-nums lining-nums; }
+.station-value { color: var(--text); font-size: clamp(24px, 2.7vw, 35px); line-height: 1.05; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: proportional-nums lining-nums; }
 .station-value span { margin-left: 4px; color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: 0; }
 .station-caption { max-width: 180px; color: var(--muted); font-size: 11px; line-height: 1.35; }
 
@@ -284,12 +284,12 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 }
 .run-button .obsidian-discover-button__icon { width: 46px; height: 46px; }
 .run-button .obsidian-discover-button__fill { width: 46px; }
-.run-button .obsidian-discover-button__text { padding: 0 18px 0 4px; font-size: 13.5px; font-weight: 650; }
+.run-button .obsidian-discover-button__text { padding: 0 18px 0 8px; font-size: 13.5px; font-weight: 650; }
 .run-button .obsidian-discover-button__icon svg { width: 20px; height: 20px; }
 .compact-button { min-height: 44px !important; }
 .compact-button .obsidian-discover-button__icon { width: 42px !important; height: 42px !important; }
-.compact-button .obsidian-discover-button__fill { width: 42px !important; }
-.compact-button .obsidian-discover-button__text { padding: 0 16px 0 2px !important; font-size: 13px !important; }
+.run-button.compact-button:not(:hover):not(:focus-visible) .obsidian-discover-button__fill { width: 40px; }
+.compact-button .obsidian-discover-button__text { padding: 0 16px 0 9px !important; font-size: 13px !important; }
 
 @media (max-width: 1240px) {
   .deal-layout {

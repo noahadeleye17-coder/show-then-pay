@@ -114,4 +114,4 @@ if (process.env.NODE_ENV === 'production') {
   app.use(vite.middlewares);
 }
 const port = Number(process.env.PORT || 3000);
-app.listen(port, '0.0.0.0', () => console.log(`Show, Then Pay listening on http://localhost:${port}`));
+app.listen(port, '0.0.0.0', () => console.log(`Azukari listening on http://localhost:${port}`));

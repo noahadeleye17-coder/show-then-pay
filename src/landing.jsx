@@ -15,7 +15,7 @@ const runtime = [
 ];
 
 function Logo() {
-  return <a className="lp-brand" href="/" aria-label="Show, Then Pay home"><img className="lp-brand-mark" src="/logo.svg" alt="" aria-hidden="true" />Show, Then Pay</a>;
+  return <a className="lp-brand" href="/" aria-label="Azukari home"><img className="lp-brand-mark" src="/logo.svg" alt="" aria-hidden="true" />Azukari</a>;
 }
 
 function Preview() {
@@ -43,7 +43,7 @@ export default function Landing() {
           <h1 id="lp-title">Pay for work that <em>passes.</em></h1>
           <p>Agree on the rules, deliver a CSV, and let the agent settle the credits with a clear receipt.</p>
           <div className="lp-actions"><a className="lp-primary" href="/workspace">Open workspace <ArrowRight size={18} aria-hidden="true" /></a><a className="lp-secondary" href="#how-it-works">See how it works <ArrowDown size={16} aria-hidden="true" /></a></div>
-          <div className="lp-disclaimer">Interactive demo <span aria-hidden="true">·</span> Pretend credits only</div>
+          <div className="lp-disclaimer">Azukari (<span lang="ja">預かり</span>) is Japanese for something held in trust <span aria-hidden="true">·</span> Pretend credits only</div>
         </div>
         <Preview />
       </section>

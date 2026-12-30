@@ -1,5 +1,5 @@
 {
-  "name": "show-then-pay",
+  "name": "azukari",
   "version": "1.0.0",
   "description": "Pretend-credit escrow agent for CSV deliveries on Fly Sprites.",
   "private": true,

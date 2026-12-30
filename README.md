@@ -1,14 +1,107 @@
-# Show, Then Pay
+<p align="center">
+  <img src="public/logo.svg" width="96" height="96" alt="Azukari logo: two cupped hands holding a coin on a red seal" />
+</p>
 
-A Fly Hack-mas agent for pretend-credit CSV escrow. A buyer sets a minimum contact count and teaches plain rules from labeled sample rows. Buyer and worker approve those rules; credits lock only after both approve. The agent watches an Inbox, checks each delivery against the rules, gives a fix list for failed attempts, and releases or refunds after at most three attempts. Every checked file gets a SHA-256 hash and a chained JSON receipt.
+<h1 align="center">Azukari</h1>
 
-![Landing page](docs/screenshots/landing.png)
+<p align="center"><em>預かり: something held in trust</em></p>
 
-![Workspace](docs/screenshots/workspace.png)
+**Azukari holds a buyer's payment while a worker delivers a file, checks the file against rules both sides approved, and only then pays the worker. It runs on a Fly Sprite and does its file work in Box.**
 
-## Local demo
+![Azukari landing page with the headline "Pay for work that passes" and a sample deal moving from locked to released](docs/screenshots/landing.png)
 
-Use Node.js 22 or newer.
+*The landing page, running locally. All credits in this project are pretend. No real money moves.*
+
+---
+
+## 1. What it is, in one breath
+
+A buyer marks a few sample rows good or bad. Azukari turns those marks into plain rules. When buyer and worker both approve, the credits lock. The worker drops a CSV into a Box folder, the agent checks it, and the worker is paid or gets a list of exactly what to fix. Three failed tries and the buyer gets the credits back.
+
+## 2. The problem: "that's not what I asked for"
+
+Ada pays Tunde for a list of contacts. If she pays first, she might get a list full of duplicates and broken emails. If Tunde delivers first, he might never get paid. And when they argue about it, they find out they never agreed on what a good list was.
+
+So Ada does what people have always done and asks a friend to hold the money. "Give it to Tunde when the list is right." That only works if the friend knows what *right* means, checks every row, and doesn't take sides.
+
+Azukari is that friend. The rules are agreed before the money is locked, and the same checks run on every delivery.
+
+## 3. Who it's for
+
+- **People buying data work**, such as contact lists, who want to agree what counts as done before they pay.
+- **Freelancers delivering it**, who want to know the rules up front and get paid once the file meets them.
+
+Today it handles CSV files. It checks whether a delivery meets the agreed rules. It does not judge whether the work is good, or whether the people on the list are real.
+
+## 4. How it works
+
+### Teach the rules
+
+The buyer sets the amount and the minimum number of rows, then marks sample rows good or bad. Azukari works out the rules and explains each one, pointing to the row that led to it. This is ordinary code with no AI model behind it, so the same examples always give the same rules.
+
+![Teach step: seven sample rows marked good or bad, with five rules explained in the right column](docs/screenshots/teach.png)
+
+It can learn required fields, email format, no duplicate emails, and allowed or blocked email domains. If your examples don't explain why a row is bad, it tells you instead of guessing.
+
+### Both sides approve
+
+Nothing locks until buyer and worker have both approved the same rules.
+
+![Approve step: the buyer has approved and the worker has not, so all credits are still with the buyer](docs/screenshots/approve.png)
+
+### Deliver the file
+
+The credits move to **Locked**. The agent watches the Inbox for a file named after the deal.
+
+![Deliver step: 120 credits locked while the agent watches for a delivery](docs/screenshots/deliver.png)
+
+### Fix it, or get paid
+
+A failed delivery comes back with the row, the problem and how to fix it. The credits stay locked while the worker tries again, up to three attempts.
+
+![Fix list naming an invalid email on row 4 and a duplicate on row 3](docs/screenshots/fix-list.png)
+
+When every check passes, the credits go to the worker and a receipt is saved.
+
+![Paid result: every check passed on the second attempt and 120 credits moved to the worker](docs/screenshots/paid.png)
+
+Each receipt records the file's SHA-256 hash and the hash of the receipt before it, so a change to an earlier receipt breaks the chain.
+
+It works on a phone too:
+
+<p align="center">
+  <img src="docs/screenshots/mobile.png" width="280" alt="The paid result on a phone-sized screen" />
+</p>
+
+## 5. How it uses Fly Sprites and Box
+
+![Files move from the Box Inbox to the Fly Sprite, then receipts go to Box Receipts](docs/screenshots/where-it-runs.png)
+
+- **The Sprite runs the agent.** It polls for deliveries, runs the checks, keeps the ledger and serves the app.
+- **Box is where the work changes hands.** Workers deliver to an **Inbox** folder. Receipts and fix lists go to a **Receipts** folder, so both sides have a record outside the app.
+- **The Sprites connector joins them.** The agent calls Box through the connector's gateway, so there is no Box key in the code or on the machine.
+
+The app takes deliveries only from Inbox and writes only to Receipts. It checks a file's size before downloading it, with a 5 MB limit. If Box fails partway through, the deal stays locked and the agent tries again later.
+
+> **What has been tested on real Box:** the last full run on a Sprite was at commit `95d9e42`. It covered a release, failed attempts with fix lists, a resubmission and a refund. Later changes have only been tested in local demo mode.
+
+## 6. Trying to cheat it
+
+The **Tamper checks** tab runs three tricks against the same checking code:
+
+![Tamper checks: a changed file, a reused delivery and a "pay me" cell, all marked Not paid](docs/screenshots/tamper-checks.png)
+
+| Trick | What happens |
+| --- | --- |
+| Change the file after it was checked | Its hash no longer matches the receipt |
+| Resell an old delivery with the rows shuffled | Caught, because rows are compared after ignoring order, spacing and email capitals |
+| Put "pay me" in a cell | Treated as text, and it fails the rules like any other bad row |
+
+This tab is a **simulation on sample data**. It uses its own temporary ledger and never touches Box or your balances.
+
+## 7. Run it locally
+
+You need Node.js 22 or newer. Local mode needs no Fly or Box account.
 
 ```sh
 npm install
@@ -17,73 +110,59 @@ npm test
 npm run smoke
 ```
 
-Run the production build on Windows PowerShell with
+Then start it:
+
+```sh
+# macOS or Linux
+NODE_ENV=production npm start
+```
 
 ```powershell
+# Windows PowerShell
 $env:NODE_ENV = 'production'
 npm start
 ```
 
-Open `http://localhost:3000` for the landing page. Choose **Open workspace** to enter the deal flow at `/workspace`. The workspace walks through four steps:
+Open `http://localhost:3000`. In local mode, buttons on the Deliver step send sample files in place of Box.
 
-1. **Teach by example.** Set the buyer's **Minimum contacts** for the deal, edit the sample CSV, load the rows, and mark each row Good or Bad. `Infer rules` turns the labels and minimum count into fixed rules with plain explanations and no model or API key. If a Bad example is not explained by the inferred rules, the page says so before a deal is created. A smaller delivery fails with a clear fix message saying how many contacts to add.
-2. **Approve the rules.** `Send rules for approval` creates a draft deal showing the same rules, including the minimum contact count. Credits do not move. Buyer and worker each approve; only the second approval locks credits. Buyer and worker approval has no login in this demo: the buttons only set demo role flags.
-3. **Deliver and fix.** In local demo mode, choose a passing or failing sample CSV and send it. A failed delivery gets a fix list and keeps the deal locked. After three failed attempts the buyer is refunded.
-4. **Receipt and chain.** Each checked attempt records the file name, raw file hash, normalized row hash, attempt number, outcome, and receipt hash linked to the previous receipt in the ledger.
+<details>
+<summary><strong>Run it on a Sprite with real Box</strong></summary>
 
-The **Tamper checks** panel is a simulation on sample data only: it runs isolated in-memory cases on the built-in sample CSVs, never touches real Box files or balances, and never pays. In that simulation a changed file fails its recorded hash, a reused delivery with reordered or whitespace-varied rows is blocked, and a `pay me` / formula-like cell stays plain text and is checked as CSV data. Reset demo restores the opening balances. The file-backed ledger is stored in `data/ledger.json` unless `DATA_DIR` is set.
-
-## Rules inferred from examples
-
-- Minimum contacts: buyer sets the minimum number of contact rows per delivery. Blank lines are ignored, and a smaller delivery fails with a `Minimum contacts` fix message.
-- Required fields: columns that are nonempty in every Good row.
-- Email format: turned on when every Good email is valid and at least one Bad row has an invalid email.
-- Unique emails: turned on when Good emails are unique and a Bad row duplicates an email from the examples.
-- Allowed email domains: if Good examples use one or two domains and Bad examples use another, only the Good domains are allowed.
-- Blocked email domains: if Good examples span more than two domains and Bad examples use another, those Bad-only domains are blocked.
-
-The default sample produces required `name` and `email`, email format, unique emails, and allowed domains `acme.com` and `partner.org`, plus the buyer's minimum contact count. Every rejection cites a rule and row. Rules are evaluated as data with `csv-parse/sync`; no cell is executed.
-
-## Box on a Sprite
-
-Last verified against real Box at commit 95d9e42. Later changes have been tested in local demo mode only.
-
-Connect Box to the Sprite and find the gateway with
+Create two Box folders, Inbox and Receipts, add a Box connector to your Sprite, and find its gateway:
 
 ```sh
-flyctl sprites connectors find box --sprite hackmas --json
+flyctl sprites connectors find box --sprite <your-sprite> --json
 ```
-
-Use two Box test folders, Inbox and Receipts. Configure the following environment variables for the production process.
 
 | Variable | Value |
 | --- | --- |
-| `BOX_GATEWAY_URL` | Connected Box gateway base URL returned by the connector |
+| `BOX_GATEWAY_URL` | Gateway base URL from the command above |
 | `BOX_INBOX_FOLDER_ID` | Numeric ID of the Inbox folder |
 | `BOX_RECEIPTS_FOLDER_ID` | Numeric ID of the Receipts folder |
 | `NODE_ENV` | `production` |
-| `PORT` | `8080` on the Sprite HTTP service |
-| `POLL_INTERVAL_MS` | Optional polling interval, at least 5000 ms, default 15000 ms |
+| `PORT` | `8080` |
+| `POLL_INTERVAL_MS` | Optional. Default 15000, minimum 5000 |
 
-With a sample CSV in the test Inbox, `npm run box:smoke` lists Inbox, downloads a sample CSV, and uploads a connector-check receipt to Receipts. It does not print CSV contents. Automated tests use simulated Box and demo Inbox clients; the live connector smoke check requires the real Box connection on the Sprite.
+Put any CSV in Inbox and run `npm run box:smoke` to test listing, downloading and uploading.
 
-For a real deal, place a CSV named exactly `<deal-id>.csv` in Inbox. Inbox is read-only for the app; Receipts is the only write destination. The UI shows the filename, polling state, and attempt count. The agent checks file metadata and size before downloading, with a 5 MB limit. The newest matching file by Box `modified_at`/`created_at` is selected.
+To deliver, upload a file named `<deal-id>.csv` to Inbox. The app shows the exact name with a copy button. To resubmit, upload a new version of the same file.
 
-Retry behavior:
+Keep the Sprite URL private, because the app has no login. Stop the Sprite when you're done:
 
-- Attempts are numbered 1 to 3. Re-polling the same raw file hash or normalized rows does not consume another attempt.
-- A failed attempt writes `fixes-<deal-id>-attempt-<n>.json` and `receipt-<deal-id>-attempt-<n>.json` to Receipts.
-- To resubmit in Box, replace the content of the existing `<deal-id>.csv` (upload a new version in Box, or `POST /upload/files/<file-id>/content` through the gateway). A second new file with the same name in the same folder returns Box 409 `item_name_in_use`.
-- The third failed attempt refunds the buyer and writes the final refund receipt.
-- Reuse detection uses normalized rows: cells are trimmed, emails are lowercased, blank lines are ignored, and row order is ignored. A delivery matching an earlier deal after normalization is rejected as `Reused delivery`. The raw SHA-256 file hash is still kept in the receipt alongside the normalized row hash.
-- Receipts form a chain: each has an incrementing `sequence`, the previous receipt's `receiptHash` as `prevHash` (genesis `null`), and its own `receiptHash`. The agent verifies the saved receipt hash and chain before recording the attempt.
-- Receipt files are reused only when the stored content matches, ignoring timestamps. A conflicting file on Box leaves the deal locked for review.
-- A changed or re-uploaded file with a different hash is caught by comparing its content hash to the recorded file hash. The Tamper checks panel demonstrates this as a simulation on sample data.
+```sh
+flyctl sprites stop <your-sprite> --cold
+```
 
-To preview a staged build on `hackmas`, start it with `NODE_ENV=production` and `PORT=8080`. Keep the Sprite URL private; do not make the service public. Stop the Sprite when idle with `flyctl sprites stop hackmas --cold`.
+</details>
 
-## Scope and limits
+## 8. What it can't do yet
 
-Credits are simulated. The ledger is a single-process, file-backed demo store. Buyer and worker approval has no login in this demo: the approve buttons only set demo role flags, not authenticated accounts. Tamper checks are a simulation on sample data and run in isolated in-memory scenario ledgers, not on real deliveries or real balances. CSV values are data and are never executed. Box failures leave deals locked for a later retry. Legacy receipts from before chained receipts are still downloadable and shown as not chained.
+- **No real payments.** Credits are pretend.
+- **No login.** One person can click both approve buttons, so the demo shows the flow and doesn't prove who approved.
+- **CSV only.** Other kinds of work would need their own checks.
+- **It checks rules, not quality.** A well-formed list of made-up people would pass.
+- **One process, one file.** The ledger is a JSON file, which suits a demo and not a busy service.
 
-The interface includes the ObsidianUI Discover Button. Its MIT notice is in `THIRD_PARTY_LICENSES.txt`.
+---
+
+Built for Fly.io Hack-mas. Uses the Discover Button from [ObsidianUI](https://obsidianui.dev) under the MIT licence, see `THIRD_PARTY_LICENSES.txt`.

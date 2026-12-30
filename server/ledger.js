@@ -191,7 +191,7 @@ export function recordAttempt(ledger, dealId, { receipt, receiptFile, fixListFil
     deal.watch = {
       state: 'needs_fix',
       checkedAt: receipt.settledAt,
-      message: `Attempt ${attempt} of ${MAX_ATTEMPTS} failed. Fix list saved to Box${fixListFile ? ` as ${fixListFile.name}` : ''}. ${remaining} attempt(s) left.`,
+      message: `Attempt ${attempt} of ${MAX_ATTEMPTS} failed. Fix list saved${fixListFile ? ` as ${fixListFile.name}` : ''}. ${remaining} ${remaining === 1 ? 'attempt' : 'attempts'} left.`,
     };
   }
   return deal;
