@@ -51,7 +51,7 @@ Nothing locks until buyer and worker have both approved the same rules.
 
 ### Deliver the file
 
-The credits move to **Locked**. The agent watches the Inbox for a file named after the deal.
+The credits move to **Locked**. Send one of the sample files, and the agent puts it in the Box Inbox, reads it back and checks it. Every sample is made fresh to suit the deal's rules, so you can try good and bad files without a Box account.
 
 ![Deliver step: 120 credits locked while the agent watches for a delivery](docs/screenshots/deliver.png)
 
@@ -77,13 +77,22 @@ It works on a phone too:
 
 ![Files move from the Box Inbox to the Fly Sprite, then receipts go to Box Receipts](docs/screenshots/where-it-runs.png)
 
-- **The Sprite runs the agent.** It polls for deliveries, runs the checks, keeps the ledger and serves the app.
-- **Box is where the work changes hands.** Workers deliver to an **Inbox** folder. Receipts and fix lists go to a **Receipts** folder, so both sides have a record outside the app.
+- **The Sprite runs the agent.** It picks up deliveries, runs the checks, keeps the ledgers and serves the app.
+- **Box is where the work changes hands.** Deliveries go into an **Inbox** folder, and a fixed file is saved as a new version of the first one. Receipts and fix lists go to a **Receipts** folder, so there is a record outside the app.
 - **The Sprites connector joins them.** The agent calls Box through the connector's gateway, so there is no Box key in the code or on the machine.
 
-The app takes deliveries only from Inbox and writes only to Receipts. It checks a file's size before downloading it, with a 5 MB limit. If Box fails partway through, the deal stays locked and the agent tries again later.
+The agent only uses those two folders. It checks a file's size before downloading it, with a 5 MB limit. If Box fails partway through, the deal stays locked and the agent tries again later.
 
-> **What has been tested on real Box:** tested on Sprite `hackmas` at commit `8254d45` with a fresh `DATA_DIR`: one passing deal was released and paid, and one deal failed with a fix list, was fixed by replacing the Box file content, and was then released and paid. The three receipts were chained in Box Receipts.
+> **What has been tested on real Box:** commit `8254d45` ran on a Sprite with one deal paid first time and another that failed, was fixed and was then paid. The private workspaces and sample buttons came after that. They have been tested against a stand-in for the Box API, not yet on real Box.
+
+### Safe to open to anyone
+
+The demo is meant to be tried by strangers, so:
+
+- Each browser gets its own private workspace with 1,000 pretend credits. Nobody can see or change yours.
+- Visitors can only send the app's own sample files, never their own uploads.
+- Box deliveries are capped per visitor, per network and per day. The caps are saved, so a restart doesn't reset them.
+- One folder check serves every visitor, and an open page stops asking for updates when nothing can change.
 
 ## 6. Trying to cheat it
 
@@ -123,7 +132,7 @@ $env:NODE_ENV = 'production'
 npm start
 ```
 
-Open `http://localhost:3000`. In local mode, buttons on the Deliver step send sample files in place of Box.
+Open `http://localhost:3000`. In local mode the sample files stay on your machine instead of going through Box.
 
 <details>
 <summary><strong>Run it on a Sprite with real Box</strong></summary>
@@ -141,13 +150,17 @@ flyctl sprites connectors find box --sprite <your-sprite> --json
 | `BOX_RECEIPTS_FOLDER_ID` | Numeric ID of the Receipts folder |
 | `NODE_ENV` | `production` |
 | `PORT` | `8080` |
+| `DATA_DIR` | A folder that survives restarts. Default `data` |
 | `POLL_INTERVAL_MS` | Optional. Default 15000, minimum 5000 |
+| `BOX_SENDS_PER_DAY` | Optional. Default 200 across all visitors |
+| `BOX_SENDS_PER_VISITOR` | Optional. Default 20 a day |
+| `BOX_SENDS_PER_ADDRESS` | Optional. Default 40 a day for each network |
 
 Put any CSV in Inbox and run `npm run box:smoke` to test listing, downloading and uploading.
 
-To deliver, upload a file named `<deal-id>.csv` to Inbox. The app shows the exact name with a copy button. To resubmit, upload a new version of the same file.
+The sample buttons deliver through Box for you. You can also upload your own file named `<deal-id>.csv` to Inbox. The exact name is under **Running your own copy?** on the Deliver step. To resubmit, upload a new version of the same file.
 
-Keep the Sprite URL private, because the app has no login. Stop the Sprite when you're done:
+Use a Box account that holds only demo files, because the connector can reach all of it. Stop the Sprite when you no longer need it:
 
 ```sh
 flyctl sprites stop <your-sprite> --cold
@@ -158,10 +171,10 @@ flyctl sprites stop <your-sprite> --cold
 ## 8. What it can't do yet
 
 - **No real payments.** Credits are pretend.
-- **No login.** One person can click both approve buttons, so the demo shows the flow and doesn't prove who approved.
+- **No login.** You play both sides, so the demo shows the flow and doesn't prove who approved. Your workspace is tied to a cookie, and clearing it starts a new one.
 - **CSV only.** Other kinds of work would need their own checks.
 - **It checks rules, not quality.** A well-formed list of made-up people would pass.
-- **One process, one file.** The ledger is a JSON file, which suits a demo and not a busy service.
+- **One process, small files.** Each workspace is a JSON file, which suits a demo and not a busy service.
 
 ---
 

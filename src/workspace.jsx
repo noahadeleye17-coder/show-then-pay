@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, Copy, RotateCcw, XCircle } from 'lucide-react';
 import { DiscoverButton } from './components/discover-button.tsx';
 import './styles.css';
@@ -15,8 +15,8 @@ Missing,`;
 const defaultLabels = ['good', 'good', 'good', 'bad', 'bad', 'bad', 'bad'];
 const statusLabels = { draft: 'Awaiting approval', locked: 'Locked', released: 'Released', refunded: 'Refunded' };
 const demoOptions = [
-  { key: 'passing', label: 'Passing file' },
   { key: 'failing', label: 'Duplicate and invalid email' },
+  { key: 'passing', label: 'Passing file' },
   { key: 'failingMissing', label: 'Missing field' },
   { key: 'failingDomain', label: 'Blocked domain' },
   { key: 'small', label: 'Fewer than minimum rows' },
@@ -251,10 +251,11 @@ function FixList({ receipt, rules, mode, pulse = false }) {
   </div>;
 }
 
-function DeliveryPanel({ deal, mode, busy, onDeliver }) {
-  const [sample, setSample] = useState('passing');
+function DeliveryPanel({ deal, mode, sendsLeft, busy, onDeliver }) {
+  const [sample, setSample] = useState(deal.attempts?.length ? 'passing' : 'failing');
   const [copyState, setCopyState] = useState('idle');
-  const phase = deal.watch?.state ?? 'watching';
+  const phase = deal.checking ? 'checking' : deal.watch?.state ?? 'watching';
+  const working = busy || deal.checking;
   const phaseLabel = phase === 'checking' ? 'Checking delivery' : phase === 'retrying' ? 'Retrying' : phase === 'waiting' ? 'Waiting for a valid file' : phase === 'needs_fix' ? 'Fix needed, watching for resubmission' : 'Watching Inbox';
   const attempts = deal.attempts?.length ?? 0;
   const filename = `${deal.id}.csv`;
@@ -267,24 +268,28 @@ function DeliveryPanel({ deal, mode, busy, onDeliver }) {
     <p className="step-intro"><strong>{deal.title}</strong> has {number(deal.amount)} credits locked. Attempts used: {attempts} of 3. A failed attempt gets a fix list; the third failure refunds the buyer.</p>
     <div className="watch-note">
       <div className="watch-head"><span className={`watch-dot ${phase}`} aria-hidden="true" /><strong>{phaseLabel}</strong></div>
-      <p>{deal.watch?.message ?? (mode === 'box' ? 'Upload the deal CSV to the Box Inbox. The agent reads only from Inbox.' : 'Send a demo CSV below to simulate a Box Inbox delivery.')}</p>
-      {mode === 'box' && <div className="filename-row">
-        <code>{filename}</code>
-        <button type="button" className="copy-button" onClick={copyFilename}>
-          {copyState === 'copied' ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-          {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy file name'}
-        </button>
-      </div>}
+      <p>{deal.checking ? (mode === 'box' ? 'Your file is in the Box Inbox. The agent is reading it back and checking every row.' : 'The agent is checking every row.')
+        : deal.watch?.message ?? (mode === 'box' ? 'Send a sample below. The agent puts it in a real Box folder, reads it back, checks it and saves the receipt to Box.' : 'Send a sample file below to simulate a Box Inbox delivery.')}</p>
     </div>
     <AttemptMeter deal={deal} />
     {deal.receipt?.outcome === 'needs_fix' && <FixList key={`fix-${deal.receipt.receiptHash ?? deal.receipt.sequence ?? 'latest'}`} receipt={deal.receipt} rules={deal.rules} mode={mode} pulse />}
-    {mode === 'demo' && <div className="demo-delivery">
-      <h3>Send a demo file</h3>
-      <div className="demo-options" role="group" aria-label="Demo CSV">
+    <div className="demo-delivery">
+      <h3>Send a sample file</h3>
+      <p className="action-note">Each file is made fresh for this deal's rules. Try a bad one first, then a passing one.</p>
+      <div className="demo-options" role="group" aria-label="Sample file">
         {demoOptions.map(option => <button key={option.key} type="button" className={`demo-option ${sample === option.key ? 'active' : ''}`} aria-pressed={sample === option.key} onClick={() => setSample(option.key)}>{option.label}</button>)}
       </div>
-      <div className="form-actions"><DiscoverButton label={busy ? 'Sending...' : 'Send demo CSV'} className="run-button" onClick={() => { if (!busy) onDeliver(deal.id, sample); }} /></div>
-    </div>}
+      <div className="form-actions"><DiscoverButton label={deal.checking ? 'Checking...' : busy ? 'Sending...' : mode === 'box' ? 'Send through Box' : 'Send sample file'} className="run-button" onClick={() => { if (!working) onDeliver(deal.id, sample); }} />
+        {mode === 'box' && sendsLeft != null && <span className="action-note">{sendsLeft} Box {sendsLeft === 1 ? 'delivery' : 'deliveries'} left today</span>}</div>
+    </div>
+    {mode === 'box' && <details className="own-file"><summary>Running your own copy?</summary>
+      <p>You can also upload a CSV with this name to your Box Inbox. To resubmit, upload a new version of it.</p>
+      <div className="filename-row"><code>{filename}</code>
+        <button type="button" className="copy-button" onClick={copyFilename}>
+          {copyState === 'copied' ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+          {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy file name'}
+        </button></div>
+    </details>}
   </section>;
 }
 
@@ -300,6 +305,10 @@ function ReceiptDetail({ deal, receipt, mode }) {
       <div><span>Attempt</span><strong>{receipt.attempt ?? '1'} of {receipt.attemptsAllowed ?? '1'}</strong></div>
       <div><span>Delivery file</span><strong>{receipt.file?.name ?? 'Legacy receipt'}</strong></div>
       <div><span>Chain position</span><strong>{receipt.sequence != null ? `#${receipt.sequence}` : 'Not chained (legacy)'}</strong></div>
+      {mode === 'box' && deal.attempts?.length > 0 && <>
+        <div><span>Box Inbox file ID</span><strong>{deal.attempts.at(-1).fileId}</strong></div>
+        <div><span>Box receipt file ID</span><strong>{deal.attempts.at(-1).receiptId}</strong></div>
+      </>}
       <div className="wide"><span>File SHA-256</span><code>{receipt.file?.sha256 ?? 'Not recorded in legacy receipt'}</code></div>
       <div className="wide"><span>Previous receipt hash</span><code>{receipt.prevHash ?? (receipt.sequence != null ? 'Genesis' : 'Not chained (legacy)')}</code></div>
       <div className="wide"><span>Receipt hash</span><code>{receipt.receiptHash ?? 'Not recorded in legacy receipt'}</code></div>
@@ -364,6 +373,7 @@ export default function WorkspaceApp() {
   const [rows, setRows] = useState([]);
   const [labels, setLabels] = useState(defaultLabels);
   const [preview, setPreview] = useState(null);
+  const lastAction = useRef(Date.now());
 
   async function refresh() { setState(await api('/api/state')); }
 
@@ -379,11 +389,22 @@ export default function WorkspaceApp() {
     refresh().catch(err => setError(err.message));
     parseRows(defaultSampleCsv).catch(err => setError(err.message));
     api('/api/tamper-demo').then(setTamper).catch(() => {});
-    const timer = setInterval(() => { refresh().catch(() => {}); }, 2500);
-    return () => clearInterval(timer);
   }, []);
 
+  // Only poll while a deal can change, and stop when the page is hidden or left alone, so the Sprite can sleep.
+  const checking = state?.deals.some(deal => deal.checking) ?? false;
+  const locked = state?.deals.some(deal => deal.status === 'locked') ?? false;
+  useEffect(() => {
+    if (!locked) return undefined;
+    const timer = setInterval(() => {
+      if (document.hidden || Date.now() - lastAction.current > 15 * 60 * 1000) return;
+      refresh().catch(() => {});
+    }, checking ? 1500 : 10000);
+    return () => clearInterval(timer);
+  }, [checking, locked]);
+
   async function run(fn) {
+    lastAction.current = Date.now();
     setBusy(true); setError('');
     try { await fn(); await refresh(); } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
@@ -406,26 +427,37 @@ export default function WorkspaceApp() {
   });
 
   const approve = (id, role) => run(async () => { await api(`/api/deals/${id}/approve`, { role }); setSelectedId(id); });
-  const deliver = (id, sample) => run(async () => { await api('/api/demo/deliver', { dealId: id, sample }); setSelectedId(id); });
-  const reset = () => { if (window.confirm('Reset all local demo balances and deals?')) run(async () => { await api('/api/reset', {}); setSelectedId(null); setPreview(null); setSampleCsv(defaultSampleCsv); setMinContacts('3'); setActiveTab('workspace'); const parsed = await api('/api/rules/parse', { sampleCsv: defaultSampleCsv }); setHeaders(parsed.headers); setRows(parsed.rows); setLabels(defaultLabels); }); };
+  const deliver = (id, sample) => run(async () => { await api(`/api/deals/${id}/send`, { sample }); setSelectedId(id); });
+  const reset = () => { if (window.confirm('Start over? This clears your deals and gives you 1,000 pretend credits again.')) run(async () => { await api('/api/reset', {}); setSelectedId(null); setPreview(null); setSampleCsv(defaultSampleCsv); setMinContacts('3'); setActiveTab('workspace'); const parsed = await api('/api/rules/parse', { sampleCsv: defaultSampleCsv }); setHeaders(parsed.headers); setRows(parsed.rows); setLabels(defaultLabels); }); };
   const selectDeal = id => { setSelectedId(id); setPreview(null); setActiveTab('workspace'); };
   const newDeal = () => { setSelectedId(null); setPreview(null); setActiveTab('workspace'); };
 
   const selected = selectedId && state ? state.deals.find(deal => deal.id === selectedId) ?? null : null;
   const step = !selected ? 'teach' : selected.status === 'draft' ? 'approve' : selected.status === 'locked' ? 'deliver' : 'result';
 
+  // Bring the money track and result into view when a check finishes.
+  const checkedCount = selected?.attempts?.length ?? 0;
+  const lastCheck = useRef({ id: null, count: 0 });
+  useEffect(() => {
+    const previous = lastCheck.current;
+    lastCheck.current = { id: selectedId, count: checkedCount };
+    if (previous.id !== selectedId || checkedCount <= previous.count) return;
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.querySelector('.money-track')?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+  }, [selectedId, checkedCount]);
+
   return <div className="app-shell">
     <header className="topbar"><div className="top-inner">
       <a className="workspace-home" href="/" aria-label="Azukari home"><Brand /></a>
       <div className="top-meta">
         <span className="mode"><i aria-hidden="true" />{state?.mode === 'box' ? 'Box connected' : 'Local demo'}</span>
-        {state?.mode === 'demo' && <button className="reset" type="button" disabled={busy} onClick={reset}><RotateCcw size={15} aria-hidden="true" /> Reset demo</button>}
+        {state && <button className="reset" type="button" disabled={busy} onClick={reset}><RotateCcw size={15} aria-hidden="true" /> Start over</button>}
       </div>
     </div></header>
     <main className="workspace">
       <div className="page-intro">
         <h1>Escrow workspace</h1>
-        <p>Create a deal, agree on the rules, and review the delivery.</p>
+        <p>You play both the buyer and the worker. This workspace is private to your browser, and all credits are pretend.</p>
       </div>
       <div className="page-tabs" role="tablist" aria-label="Views">
         <button type="button" role="tab" aria-selected={activeTab === 'workspace'} className="page-tab" onClick={() => setActiveTab('workspace')}>Workspace</button>
@@ -442,7 +474,7 @@ export default function WorkspaceApp() {
               sampleCsv={sampleCsv} setSampleCsv={value => { setSampleCsv(value); setPreview(null); }} headers={headers} rows={rows} labels={labels} setLabels={setLabels}
               preview={preview} onLoadRows={loadRows} onInfer={infer} onCreate={create} />}
             {step === 'approve' && <ApprovalPanel key={`approve-${selected.id}`} deal={selected} busy={busy} onApprove={approve} />}
-            {step === 'deliver' && <DeliveryPanel key={`deliver-${selected.id}`} deal={selected} mode={state.mode} busy={busy} onDeliver={deliver} />}
+            {step === 'deliver' && <DeliveryPanel key={`deliver-${selected.id}`} deal={selected} mode={state.mode} sendsLeft={state.sendsLeft} busy={busy} onDeliver={deliver} />}
             {step === 'result' && <ResultPanel key={`result-${selected.id}-${selected.status}`} deal={selected} mode={state.mode} />}
           </> : <TamperChecksPanel items={tamper} />}
         </div>

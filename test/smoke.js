@@ -23,10 +23,12 @@ let output = '';
 child.stdout.on('data', chunk => { output += chunk; });
 child.stderr.on('data', chunk => { output += chunk; });
 const base = `http://localhost:${port}`;
+let cookie = '';
 async function request(path, body) {
-  const response = await fetch(`${base}${path}`, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  const response = await fetch(`${base}${path}`, body === undefined ? { headers: { cookie } } : {
+    method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body),
   });
+  cookie = response.headers.get('set-cookie')?.split(';')[0] ?? cookie;
   const text = await response.text();
   assert.equal(response.ok, true, `${path}: ${response.status} ${text}`);
   return text ? JSON.parse(text) : null;
@@ -74,7 +76,7 @@ try {
   await request(`/api/deals/${first.id}/approve`, { role: 'worker' });
   state = await request('/api/state');
   assert.equal(state.buyer, 880);
-  await request('/api/demo/deliver', { dealId: first.id, sample: 'passing' });
+  await request(`/api/deals/${first.id}/send`, { sample: 'passing' });
   let result = await waitForDeal(first.id, deal => deal.status === 'released', 'Deal did not release.');
   assert.equal(result.state.worker, 120);
   assert.equal(result.deal.receipt.report.passed, true);
@@ -86,7 +88,7 @@ try {
   await request(`/api/deals/${second.id}/approve`, { role: 'worker' });
   const failingSamples = ['failing', 'failingMissing', 'failingDomain'];
   for (let attempt = 1; attempt <= 3; attempt++) {
-    await request('/api/demo/deliver', { dealId: second.id, sample: failingSamples[attempt - 1] });
+    await request(`/api/deals/${second.id}/send`, { sample: failingSamples[attempt - 1] });
     const expectedOutcome = attempt < 3 ? 'needs_fix' : 'refunded';
     result = await waitForDeal(second.id, deal => deal.attempts?.length === attempt && deal.receipt?.outcome === expectedOutcome, `Attempt ${attempt} did not settle.`);
     if (attempt < 3) {
@@ -103,10 +105,26 @@ try {
   assert.equal(result.deal.receipts[1].prevHash, result.deal.receipts[0].receiptHash);
   assert.equal(result.deal.receipts[0].prevHash, result.state.deals.find(deal => deal.id === first.id).receipt.receiptHash);
 
+  const firstVisitor = cookie;
+  cookie = '';
+  const other = await request('/api/state');
+  assert.notEqual(cookie, firstVisitor);
+  assert.equal(other.buyer, 1000);
+  assert.equal(other.deals.length, 0);
+  assert.equal((await fetch(`${base}/api/deals/${first.id}/receipt`, { headers: { cookie } })).status, 404);
+  await request('/api/reset', {});
+  const third = await request('/api/deals', payload);
+  await request(`/api/deals/${third.id}/approve`, { role: 'buyer' });
+  await request(`/api/deals/${third.id}/approve`, { role: 'worker' });
+  await request(`/api/deals/${third.id}/send`, { sample: 'passing' });
+  await waitForDeal(third.id, deal => deal.status === 'released', 'A second visitor could not finish a deal.');
+  cookie = firstVisitor;
+  assert.equal((await request('/api/state')).deals.length, 2);
+
   const tamper = await request('/api/tamper-demo');
   assert.equal(tamper.length, 3);
   assert.equal(tamper.every(item => item.paid === false && item.blocked === true), true);
-  console.log('Production smoke test passed: teach, approvals, fix/retry, refund, receipt chain, tamper demo and page.');
+  console.log('Production smoke test passed: teach, approvals, fix/retry, refund, receipt chain, separate visitors, tamper demo and page.');
 } finally {
   if (child.exitCode === null) {
     child.kill();

@@ -30,15 +30,30 @@ export function demoClient(ledger) {
   };
 }
 
-export function addDemoDelivery(ledger, dealId, sample) {
+export function addDemoDelivery(ledger, dealId, sample, content = samples[sample]) {
   const deal = ledger.deals.find(item => item.id === dealId && item.status === 'locked');
   if (!deal) throw new Error('This deal is not awaiting delivery.');
   if (!Object.hasOwn(samples, sample)) throw new Error('Choose a demo CSV.');
   ledger.demoFiles ??= { inbox: [], receipts: [] };
   const name = `${deal.id}.csv`;
-  const content = samples[sample];
   ledger.demoFiles.inbox = ledger.demoFiles.inbox.filter(file => file.name !== name);
   ledger.demoFiles.inbox.push({ id: randomUUID(), name, type: 'file', size: Buffer.byteLength(content), content });
+}
+
+// The first file creates <deal-id>.csv in the Inbox. Later attempts upload a new version of it.
+export async function deliverToBox(client, inboxId, deal, csv) {
+  const name = `${deal.id}.csv`;
+  const existing = deal.boxFileId ?? (await client.listFolder(inboxId)).find(file => file.name === name)?.id;
+  deal.boxFileId = existing
+    ? await client.uploadVersion(existing, name, csv, 'text/csv')
+    : await client.uploadFile(inboxId, name, csv, 'text/csv');
+}
+
+const versionKey = file => `${file.id}:${file.sha1 ?? file.modified_at ?? ''}`;
+
+export function hasNewDelivery(ledger, files) {
+  return ledger.deals.some(deal => deal.status === 'locked'
+    && files.some(file => file.name === `${deal.id}.csv` && versionKey(file) !== deal.checkedVersion));
 }
 
 function selectLatestFile(matches) {
@@ -92,10 +107,11 @@ export async function runAgentCycle(ledger, client, { inboxId, receiptsId, onPha
     if (deal.status !== 'locked') continue;
     const matches = files.filter(item => item.name === `${deal.id}.csv`);
     if (!matches.length) {
-      deal.watch = { state: 'watching', checkedAt: new Date().toISOString() };
+      if (deal.watch?.state !== 'needs_fix') deal.watch = { state: 'watching', checkedAt: new Date().toISOString() };
       continue;
     }
     const file = selectLatestFile(matches);
+    if (versionKey(file) === deal.checkedVersion) continue;
     if (file.size == null || !Number.isSafeInteger(Number(file.size)) || Number(file.size) < 0 || Number(file.size) > MAX_CSV_BYTES) {
       deal.watch = { state: 'waiting', checkedAt: new Date().toISOString(), message: 'Delivery size is missing or exceeds 5 MB.' };
       continue;
@@ -117,6 +133,7 @@ export async function runAgentCycle(ledger, client, { inboxId, receiptsId, onPha
       deal.attemptKeys ??= [];
       if (deal.attemptHashes.includes(hash) || deal.attemptKeys.includes(reuseKey)) {
         if (deal.watch?.state !== 'needs_fix') deal.watch = { state: 'watching', checkedAt: new Date().toISOString() };
+        deal.checkedVersion = versionKey(file);
         continue;
       }
       const attempt = (deal.attempts?.length ?? 0) + 1;
@@ -175,6 +192,8 @@ export async function runAgentCycle(ledger, client, { inboxId, receiptsId, onPha
         receiptFile: { id: String(saved.id), name: receiptFileName },
         fixListFile: fixSaved ? { id: String(fixSaved.id), name: fixFileName } : null,
       });
+      deal.checkedVersion = versionKey(file);
+      delete deal.sentAt;
     } catch (error) {
       const conflict = /existing receipt|failed hash|chain|already recorded|does not match/i.test(error.message ?? '');
       deal.watch = {

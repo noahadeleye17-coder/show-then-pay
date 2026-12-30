@@ -20,13 +20,21 @@ export function createBoxClient(baseUrl = process.env.BOX_GATEWAY_URL, fetcher =
     if (!response.ok) throw new Error(`Box request failed (${response.status}).`);
     return response;
   }
+  async function upload(path, attributes, contents, type = 'application/json') {
+    const form = new FormData();
+    form.append('attributes', JSON.stringify(attributes));
+    form.append('file', new Blob([contents], { type }), attributes.name);
+    const result = await (await request(path, { method: 'POST', body: form })).json();
+    if (!result.entries?.[0]?.id) throw new Error('Box did not return an uploaded file ID.');
+    return String(result.entries[0].id);
+  }
   return {
     async listFolder(folderId) {
       const id = numericId(folderId);
       const entries = [];
       let offset = 0;
       while (true) {
-        const page = await (await request(`2.0/folders/${id}/items?limit=1000&offset=${offset}&fields=id,type,name,size,modified_at,created_at`)).json();
+        const page = await (await request(`2.0/folders/${id}/items?limit=1000&offset=${offset}&fields=id,type,name,size,sha1,modified_at,created_at`)).json();
         if (!Array.isArray(page.entries)) throw new Error('Box returned an invalid folder listing.');
         entries.push(...page.entries);
         offset += page.entries.length;
@@ -51,13 +59,11 @@ export function createBoxClient(baseUrl = process.env.BOX_GATEWAY_URL, fetcher =
       }
       return Buffer.concat(chunks).toString('utf8');
     },
-    async uploadFile(folderId, name, contents) {
-      const form = new FormData();
-      form.append('attributes', JSON.stringify({ name, parent: { id: numericId(folderId) } }));
-      form.append('file', new Blob([contents], { type: 'application/json' }), name);
-      const result = await (await request('upload/files/content', { method: 'POST', body: form })).json();
-      if (!result.entries?.[0]?.id) throw new Error('Box did not return an uploaded file ID.');
-      return String(result.entries[0].id);
+    uploadFile(folderId, name, contents, type) {
+      return upload('upload/files/content', { name, parent: { id: numericId(folderId) } }, contents, type);
+    },
+    uploadVersion(fileId, name, contents, type) {
+      return upload(`upload/files/${numericId(fileId)}/content`, { name }, contents, type);
     },
   };
 }
