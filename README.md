@@ -8,7 +8,7 @@
 
 **Azukari holds a buyer's payment while a worker delivers a file, checks the file against rules both sides approved, and only then pays the worker. It runs on a Fly Sprite and does its file work in Box.**
 
-![Azukari landing page with the headline "Pay for work that passes" and a sample deal moving from locked to released](docs/screenshots/landing.png)
+![Azukari landing page with the headline "Pay for work that passes" and a sample deal moving from held in trust to released, stamped PAID](docs/screenshots/landing.png)
 
 *The landing page, running locally. All credits in this project are pretend. No real money moves.*
 
@@ -53,7 +53,7 @@ Nothing locks until buyer and worker have both approved the same rules.
 
 The credits move to **Locked**. Send one of the sample files, and the agent puts it in the Box Inbox, reads it back and checks it. Every sample is made fresh to suit the deal's rules, so you can try good and bad files without a Box account.
 
-![Deliver step: 120 credits locked while the agent watches for a delivery](docs/screenshots/deliver.png)
+![Deliver step: 120 credits held in trust while the agent watches for a delivery](docs/screenshots/deliver.png)
 
 ### Fix it, or get paid
 
@@ -63,7 +63,7 @@ A failed delivery comes back with the row, the problem and how to fix it. The cr
 
 When every check passes, the credits go to the worker and a receipt is saved.
 
-![Paid result: every check passed on the second attempt and 120 credits moved to the worker](docs/screenshots/paid.png)
+![Paid result: every check passed on the second attempt, 120 credits moved to the worker and the receipt is stamped PAID](docs/screenshots/paid.png)
 
 Each receipt records the file's SHA-256 hash and the hash of the receipt before it, so a change to an earlier receipt breaks the chain.
 
@@ -99,7 +99,7 @@ The demo is meant to be tried by strangers, so:
 
 The **Tamper checks** tab runs three tricks against the same checking code:
 
-![Tamper checks: a changed file, a reused delivery and a "pay me" cell, all marked Not paid](docs/screenshots/tamper-checks.png)
+![Tamper checks: a changed file, a reused delivery and a "pay me" cell, all marked Blocked, not paid](docs/screenshots/tamper-checks.png)
 
 | Trick | What happens |
 | --- | --- |

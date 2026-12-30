@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowDown, ArrowRight, Check, Cloud, FileCheck2, FolderInput, ListChecks, LockKeyhole, Plus, ReceiptText, ShieldCheck } from 'lucide-react';
+import { FlipText } from './components/flip-text.tsx';
 import './landing.css';
 
 const steps = [
@@ -41,7 +42,7 @@ export default function Landing() {
     <main>
       <section className="lp-hero" aria-labelledby="lp-title">
         <div className="lp-hero-copy"><div className="lp-kicker"><span /> Runs on Fly Sprites + Box</div>
-          <h1 id="lp-title">Pay for work that <em>passes.</em></h1>
+          <h1 id="lp-title">Pay for work that <em><span className="sr-only">passes.</span><span aria-hidden="true"><FlipText duration={3.2}>passes.</FlipText></span></em></h1>
           <p>Agree on the rules, deliver a CSV, and let the agent settle the credits with a clear receipt.</p>
           <div className="lp-actions"><a className="lp-primary" href="/workspace">Open workspace <ArrowRight size={18} aria-hidden="true" /></a><a className="lp-secondary" href="#how-it-works">See how it works <ArrowDown size={16} aria-hidden="true" /></a></div>
           <div className="lp-disclaimer">Azukari (<span lang="ja">預かり</span>) is Japanese for something held in trust <span aria-hidden="true">·</span> Pretend credits only</div>
