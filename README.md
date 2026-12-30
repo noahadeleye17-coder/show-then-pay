@@ -83,7 +83,7 @@ It works on a phone too:
 
 The app takes deliveries only from Inbox and writes only to Receipts. It checks a file's size before downloading it, with a 5 MB limit. If Box fails partway through, the deal stays locked and the agent tries again later.
 
-> **What has been tested on real Box:** the last full run on a Sprite was at commit `95d9e42`. It covered a release, failed attempts with fix lists, a resubmission and a refund. Later changes have only been tested in local demo mode.
+> **What has been tested on real Box:** tested on Sprite `hackmas` at commit `8254d45` with a fresh `DATA_DIR`: one passing deal was released and paid, and one deal failed with a fix list, was fixed by replacing the Box file content, and was then released and paid. The three receipts were chained in Box Receipts.
 
 ## 6. Trying to cheat it
 
