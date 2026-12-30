@@ -83,7 +83,7 @@ It works on a phone too:
 
 The agent only uses those two folders. It checks a file's size before downloading it, with a 5 MB limit. If Box fails partway through, the deal stays locked and the agent tries again later.
 
-> **What has been tested on real Box:** commit `8254d45` ran on a Sprite with one deal paid first time and another that failed, was fixed and was then paid. The private workspaces and sample buttons came after that. They have been tested against a stand-in for the Box API, not yet on real Box.
+> **What has been tested on real Box:** commit `48e7cfa` ran two separate visitors on a Sprite, each in their own workspace. Each sent "Duplicate and invalid email", got a fix list, then sent "Passing file" on the same deal and was paid. Their fix lists and receipts were confirmed in Box Receipts, and neither visitor could read the other's receipt.
 
 ### Safe to open to anyone
 
