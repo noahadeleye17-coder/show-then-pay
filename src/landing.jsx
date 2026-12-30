@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowDown, ArrowRight, Check, Cloud, FileCheck2, FolderInput, ListChecks, LockKeyhole, ReceiptText } from 'lucide-react';
+import { ArrowDown, ArrowRight, Check, Cloud, FileCheck2, FolderInput, ListChecks, LockKeyhole, Plus, ReceiptText, ShieldCheck } from 'lucide-react';
 import './landing.css';
 
 const steps = [
@@ -20,17 +20,18 @@ function Logo() {
 
 function Preview() {
   const stages = [
-    { icon: LockKeyhole, name: 'Credits locked', note: '120 CR reserved', state: 'locked', arrive: '0.55s' },
+    { icon: LockKeyhole, name: 'Held in trust', note: '120 CR set aside', state: 'locked', arrive: '0.55s' },
     { icon: FileCheck2, name: 'CSV checked', note: 'Rules passed', state: 'checked', arrive: '2.4s' },
     { icon: Check, name: 'Credits released', note: '120 CR to worker', state: 'released', arrive: '3.85s' },
   ];
   return <div className="lp-preview" aria-label="Illustrative deal preview">
-    <div className="lp-preview-head"><div><span className="lp-preview-kicker">Deal preview</span><strong>Contact list delivery</strong></div><span className="lp-example">Example</span></div>
+    <div className="lp-preview-head"><div><span className="lp-preview-kicker">Example deal</span><strong>Contact list delivery</strong></div></div>
     <div className="lp-stages"><span className="lp-preview-light" aria-hidden="true" />{stages.map(({ icon: Icon, name, note, state, arrive }, index) => <div className={`lp-stage ${state}`} key={name} style={{ '--arrive': arrive }}>
       <span className="lp-stage-icon"><Icon size={21} strokeWidth={2} aria-hidden="true" /></span>
       <span className="lp-stage-index">0{index + 1}</span><strong>{name}</strong><small>{note}</small>
     </div>)}</div>
-    <div className="lp-preview-foot"><ReceiptText size={16} aria-hidden="true" /><span>Receipt recorded</span><span className="lp-preview-success"><Check size={13} aria-hidden="true" /> Released</span></div>
+    <div className="lp-preview-foot"><ReceiptText size={16} aria-hidden="true" /><span>Receipt chained and saved to Box</span><span className="lp-preview-success"><Check size={13} aria-hidden="true" /> Released</span></div>
+    <div className="lp-seal" aria-hidden="true"><strong>PAID</strong><span lang="ja">預かり済</span></div>
   </div>;
 }
 
@@ -53,6 +54,18 @@ export default function Landing() {
           <div className="lp-step-top"><span className="lp-step-icon"><Icon size={22} aria-hidden="true" /></span><span>0{index + 1}</span></div><h3>{title}</h3><p>{text}</p>
         </article>)}</div>
       </section>
+      <section className="lp-shot" aria-labelledby="lp-shot-title">
+        <div className="lp-section-heading"><span className="lp-section-kicker">The workspace</span><h2 id="lp-shot-title">Every deal ends in a receipt you can check</h2>
+          <p>You play both sides. Teach the rules from sample rows, approve them, send a file, and watch the credits move from the buyer, into trust, and out to the worker.</p></div>
+        <figure className="lp-shot-frame">
+          <img src="/workspace-paid.webp" width="1440" height="1200" alt="The Azukari workspace after a passing delivery: a receipt slip stamped PAID, 120 credits moved to the worker, and the five agreed rules beside it." loading="lazy" />
+        </figure>
+        <ul className="lp-proof">
+          <li><ShieldCheck size={18} aria-hidden="true" /><span><strong>Tamper checks built in.</strong> A changed file, a reused delivery or a "pay me" cell never gets paid.</span></li>
+          <li><ReceiptText size={18} aria-hidden="true" /><span><strong>Chained receipts.</strong> Each receipt carries the file's SHA-256 and the hash of the one before it.</span></li>
+          <li><FileCheck2 size={18} aria-hidden="true" /><span><strong>Fix lists, not dead ends.</strong> A failed file gets row-by-row fixes and up to three tries.</span></li>
+        </ul>
+      </section>
       <section className="lp-where" id="where-it-runs" aria-labelledby="lp-where-title">
         <div className="lp-section-heading"><span className="lp-section-kicker">Where it runs</span><h2 id="lp-where-title">Agent on a Sprite, files in Box</h2>
           <p>The agent runs on a Fly Sprite. It reads deliveries from a Box Inbox through the Sprites connector, so no Box key is stored on the machine, and saves receipts back to Box.</p></div>
@@ -64,13 +77,16 @@ export default function Landing() {
       <section className="lp-faq" aria-labelledby="lp-faq-title">
         <div className="lp-section-heading"><span className="lp-section-kicker">Good to know</span><h2 id="lp-faq-title">Before you start</h2></div>
         <div className="lp-questions">
-          <details><summary>Is this real money?</summary><p>No. The workspace uses pretend credits so you can explore the escrow flow.</p></details>
-          <details><summary>What can I deliver?</summary><p>CSV files. The agent evaluates the rows against the rules agreed for the deal.</p></details>
-          <details><summary>What happens if a file fails?</summary><p>The worker gets a fix list and can resubmit. After three failed attempts, the buyer receives the credits back.</p></details>
+          <details><summary>Is this real money?<Plus size={18} aria-hidden="true" /></summary><p>No. The workspace uses pretend credits so you can explore the escrow flow.</p></details>
+          <details><summary>What can I deliver?<Plus size={18} aria-hidden="true" /></summary><p>CSV files. The agent evaluates the rows against the rules agreed for the deal.</p></details>
+          <details><summary>What happens if a file fails?<Plus size={18} aria-hidden="true" /></summary><p>The worker gets a fix list and can resubmit. After three failed attempts, the buyer receives the credits back.</p></details>
         </div>
       </section>
       <section className="lp-last"><div><span className="lp-section-kicker">Try the demo</span><h2>Ready to create a deal?</h2></div><a className="lp-primary" href="/workspace">Open workspace <ArrowRight size={18} aria-hidden="true" /></a></section>
     </main>
-    <footer className="lp-footer"><div><Logo /><span>CSV escrow demo · Hack-mas</span></div></footer>
+    <footer className="lp-footer"><div>
+      <div className="lp-footer-brand"><Logo /><p>Azukari (<span lang="ja">預かり</span>) means something held in trust. A CSV escrow demo with pretend credits, built for Fly.io Hack-mas.</p></div>
+      <nav aria-label="Footer"><a href="#how-it-works">How it works</a><a href="#where-it-runs">Where it runs</a><a href="/workspace">Open workspace</a></nav>
+    </div></footer>
   </div>;
 }
