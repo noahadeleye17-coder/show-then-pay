@@ -31,6 +31,18 @@ let polling = false;
 let pollRequested = false;
 let quickPoll = null;
 
+// Opening the workspace wakes the Box connection in the background, so it is ready by the time a file is sent.
+let lastWarm = 0;
+async function warmBox() {
+  if (!boxMode || Date.now() - lastWarm < 5 * 60 * 1000) return;
+  lastWarm = Date.now();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try { await box.listFolder(inboxId); return; }
+    catch (error) { console.error(`Box is not ready: ${error.message}`); }
+  }
+  lastWarm = 0;
+}
+
 // One folder listing serves every workspace, so more visitors do not mean more Box requests.
 async function pollAgent() {
   if (polling) { pollRequested = true; return; }
@@ -78,6 +90,7 @@ const route = handler => async (req, res) => {
 };
 
 app.get('/api/state', (req, res) => {
+  warmBox();
   const ledger = store.read(req.visitor);
   res.json({
     buyer: ledger.buyer, worker: ledger.worker, mode: boxMode ? 'box' : 'demo',

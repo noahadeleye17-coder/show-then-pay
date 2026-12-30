@@ -10,6 +10,8 @@ import { buildSample, sampleKinds } from '../server/samples.js';
 import { evaluateRules, inferRules, defaultSampleCsv, defaultSampleLabels } from '../server/rules.js';
 import { BoxBudget, clientIp, requestLimiter } from '../server/limits.js';
 import { VisitorStore } from '../server/visitors.js';
+import { createBoxClient } from '../server/box.js';
+import { deliverToBox } from '../server/agent.js';
 
 const dealFor = (csv, labels, minContacts) => ({ sample: { csv }, rules: inferRules(csv, labels, { minContacts }).rules });
 
@@ -70,13 +72,35 @@ test('workspaces are capped, saved and rolled back when a change fails', async (
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('an expired Box login is retried, and other errors are not', async () => {
+  let calls = 0;
+  const expired = createBoxClient('http://box.test', async () => ++calls < 3 ? new Response('', { status: 500 }) : Response.json({ total_count: 0, entries: [] }), [1, 1, 1]);
+  assert.deepEqual(await expired.listFolder('11'), []);
+  assert.equal(calls, 3);
+  calls = 0;
+  const denied = createBoxClient('http://box.test', async () => { calls++; return new Response('', { status: 403 }); }, [1, 1, 1]);
+  await assert.rejects(denied.listFolder('11'), /403/);
+  assert.equal(calls, 1);
+});
+
+test('an upload that was saved but reported as failed becomes a new version', async () => {
+  const deal = { id: 'deal' };
+  let saved = false;
+  await deliverToBox({
+    async listFolder() { return saved ? [{ id: '7', name: 'deal.csv' }] : []; },
+    async uploadFile() { saved = true; throw Object.assign(new Error('taken'), { boxStatus: 409 }); },
+    async uploadVersion(id) { return id; },
+  }, '11', deal, 'name\nAda\n');
+  assert.equal(deal.boxFileId, '7');
+});
+
 // A small stand-in for the Box API behind the connector gateway.
 function fakeBox() {
   const files = [];
-  const calls = { list: 0, broken: false };
+  const calls = { list: 0, broken: false, expired: 0 };
   const server = createServer(async (req, res) => {
     const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
-    if (calls.broken) return send(500, {});
+    if (calls.broken || calls.expired-- > 0) return send(500, {});
     const url = new URL(req.url, 'http://box');
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -108,7 +132,7 @@ test('two visitors send samples through Box, resubmit, get paid and hit their li
   const box = await fakeBox();
   const dir = await mkdtemp(join(tmpdir(), 'azukari-box-'));
   const child = spawn(process.execPath, ['server/index.js'], {
-    env: { ...process.env, NODE_ENV: 'production', PORT: '0', DATA_DIR: dir, BOX_GATEWAY_URL: box.url, BOX_INBOX_FOLDER_ID: '11', BOX_RECEIPTS_FOLDER_ID: '22', BOX_SENDS_PER_VISITOR: '2' },
+    env: { ...process.env, NODE_ENV: 'production', PORT: '0', DATA_DIR: dir, BOX_GATEWAY_URL: box.url, BOX_INBOX_FOLDER_ID: '11', BOX_RECEIPTS_FOLDER_ID: '22', BOX_SENDS_PER_VISITOR: '2', BOX_RETRY_DELAYS_MS: '20,20,20' },
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   try {
@@ -162,7 +186,8 @@ test('two visitors send samples through Box, resubmit, get paid and hit their li
     assert.equal(failed.status, 502);
     assert.doesNotMatch(failed.body.error, /500|http/);
     box.calls.broken = false;
-    await two(`/api/deals/${second}/send`, { sample: 'passing' });
+    box.calls.expired = 2;
+    assert.equal((await two(`/api/deals/${second}/send`, { sample: 'passing' })).status, 200, 'a short outage is hidden from the visitor');
     assert.equal((await attempts(two, second, 1)).status, 'released', 'both visitors can be paid');
   } finally {
     child.removeAllListeners('exit');

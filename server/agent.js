@@ -43,10 +43,18 @@ export function addDemoDelivery(ledger, dealId, sample, content = samples[sample
 // The first file creates <deal-id>.csv in the Inbox. Later attempts upload a new version of it.
 export async function deliverToBox(client, inboxId, deal, csv) {
   const name = `${deal.id}.csv`;
-  const existing = deal.boxFileId ?? (await client.listFolder(inboxId)).find(file => file.name === name)?.id;
-  deal.boxFileId = existing
-    ? await client.uploadVersion(existing, name, csv, 'text/csv')
-    : await client.uploadFile(inboxId, name, csv, 'text/csv');
+  const find = async () => deal.boxFileId ?? (await client.listFolder(inboxId)).find(file => file.name === name)?.id;
+  let existing = await find();
+  if (!existing) {
+    try { deal.boxFileId = await client.uploadFile(inboxId, name, csv, 'text/csv'); return; }
+    catch (error) {
+      // An upload that failed late may still have been saved, so a retry finds the name taken.
+      if (error.boxStatus !== 409) throw error;
+      existing = await find();
+      if (!existing) throw error;
+    }
+  }
+  deal.boxFileId = await client.uploadVersion(existing, name, csv, 'text/csv');
 }
 
 const versionKey = file => `${file.id}:${file.sha1 ?? file.modified_at ?? ''}`;

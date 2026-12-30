@@ -12,13 +12,24 @@ function numericId(id) {
   return String(id);
 }
 
-export function createBoxClient(baseUrl = process.env.BOX_GATEWAY_URL, fetcher = fetch) {
+// The connector's Box login lasts about an hour. The first request after it expires can fail with a 500 while
+// the gateway renews it, so server errors are retried before a visitor sees them.
+const RETRY_DELAYS = (process.env.BOX_RETRY_DELAYS_MS ?? '1000,2000,4000,6000,8000').split(',').map(Number);
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+export function createBoxClient(baseUrl = process.env.BOX_GATEWAY_URL, fetcher = fetch, retryDelays = RETRY_DELAYS) {
   const base = baseUrl?.replace(/\/$/, '');
   async function request(path, options = {}) {
     if (!base) throw new Error('Box is not configured.');
-    const response = await fetcher(`${base}/${path}`, { ...options, signal: AbortSignal.timeout(30000) });
-    if (!response.ok) throw new Error(`Box request failed (${response.status}).`);
-    return response;
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetcher(`${base}/${path}`, { ...options, signal: AbortSignal.timeout(30000) });
+      if (response.ok) return response;
+      await response.body?.cancel();
+      if (response.status < 500 || attempt >= retryDelays.length) {
+        throw Object.assign(new Error(`Box request failed (${response.status}).`), { boxStatus: response.status });
+      }
+      await wait(retryDelays[attempt]);
+    }
   }
   async function upload(path, attributes, contents, type = 'application/json') {
     const form = new FormData();
