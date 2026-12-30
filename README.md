@@ -20,7 +20,7 @@ $env:NODE_ENV = 'production'
 npm start
 ```
 
-Open `http://localhost:3000`. The page walks through four steps:
+Open `http://localhost:3000` for the landing page. Choose **Open workspace** to enter the deal flow at `/workspace`. The workspace walks through four steps:
 
 1. **Teach by example.** Set the buyer's **Minimum contacts** for the deal, edit the sample CSV, load the rows, and mark each row Good or Bad. `Infer rules` turns the labels and minimum count into fixed rules with plain explanations and no model or API key. If a Bad example is not explained by the inferred rules, the page says so before a deal is created. A smaller delivery fails with a clear fix message saying how many contacts to add.
 2. **Approve the rules.** `Send rules for approval` creates a draft deal showing the same rules, including the minimum contact count. Credits do not move. Buyer and worker each approve; only the second approval locks credits. Buyer and worker approval has no login in this demo: the buttons only set demo role flags.
