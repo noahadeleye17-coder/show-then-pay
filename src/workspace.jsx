@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Layers3, RotateCcw, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, RotateCcw, XCircle } from 'lucide-react';
 import { DiscoverButton } from './components/discover-button.tsx';
 import './styles.css';
 
@@ -30,7 +30,7 @@ async function api(path, body) {
 }
 
 function Brand() {
-  return <div className="brand"><span className="brand-mark" aria-hidden="true"><Layers3 size={21} strokeWidth={2.1} /></span><span>Show, Then Pay</span></div>;
+  return <div className="brand"><img className="brand-mark" src="/logo.svg" alt="" aria-hidden="true" /><span>Show, Then Pay</span></div>;
 }
 
 function Status({ status }) {
@@ -335,11 +335,11 @@ function ResultPanel({ deal, mode }) {
   </section>;
 }
 
-function SimulationPanel({ items }) {
+function TamperChecksPanel({ items }) {
   return <section className="step-panel simulation-panel" aria-labelledby="simulation-title">
-    <div className="step-head"><h2 id="simulation-title">Cheat simulation</h2></div>
+    <div className="step-head"><h2 id="simulation-title">Tamper checks</h2></div>
     <p className="step-intro">Simulation on sample data only. These isolated runs use the built-in sample CSVs and an in-memory ledger; they do not touch real Box files or balances, and none of them get paid.</p>
-    {!items && <p className="muted">Running cheat simulation...</p>}
+    {!items && <p className="muted">Running tamper checks...</p>}
     <div className="tamper-list">
       {items?.map(item => <article className="tamper-card" key={item.id}>
         <div className="tamper-head"><strong>{item.title}</strong><span className={`outcome-pill ${item.paid ? 'is-paid' : item.blocked ? 'is-blocked' : 'is-failed'}`}>{item.paid ? 'Paid' : 'Not paid'}</span></div>
@@ -429,13 +429,13 @@ export default function WorkspaceApp() {
       </div>
       <div className="page-tabs" role="tablist" aria-label="Views">
         <button type="button" role="tab" aria-selected={activeTab === 'workspace'} className="page-tab" onClick={() => setActiveTab('workspace')}>Workspace</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'simulation'} className="page-tab" onClick={() => setActiveTab('simulation')}>Cheat simulation</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'simulation'} className="page-tab" onClick={() => setActiveTab('simulation')}>Tamper checks</button>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
       {state ? <div className="deal-layout">
         <DealRail deals={state.deals} selectedId={selectedId} onSelect={selectDeal} onNew={newDeal} />
         <div className="money-track-wrap"><MoneyTrack deal={selected} state={state} proposedAmount={amount} /></div>
-        <div className="main-column" role="tabpanel" aria-label={activeTab === 'workspace' ? 'Workspace' : 'Cheat simulation'}>
+        <div className="main-column" role="tabpanel" aria-label={activeTab === 'workspace' ? 'Workspace' : 'Tamper checks'}>
           {activeTab === 'workspace' ? <>
             {step === 'teach' && <TeachPanel state={state} busy={busy} title={title} setTitle={setTitle} amount={amount} setAmount={setAmount}
               minContacts={minContacts} setMinContacts={value => { setMinContacts(value); setPreview(null); }}
@@ -444,7 +444,7 @@ export default function WorkspaceApp() {
             {step === 'approve' && <ApprovalPanel key={`approve-${selected.id}`} deal={selected} busy={busy} onApprove={approve} />}
             {step === 'deliver' && <DeliveryPanel key={`deliver-${selected.id}`} deal={selected} mode={state.mode} busy={busy} onDeliver={deliver} />}
             {step === 'result' && <ResultPanel key={`result-${selected.id}-${selected.status}`} deal={selected} mode={state.mode} />}
-          </> : <SimulationPanel items={tamper} />}
+          </> : <TamperChecksPanel items={tamper} />}
         </div>
         <RulesPanel preview={preview} deal={selected} />
       </div> : <p className="muted">Loading workspace...</p>}

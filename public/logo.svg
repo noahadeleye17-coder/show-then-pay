@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">Show, Then Pay</title>
+  <desc id="desc">Two cupped hands holding a square-holed coin inside a red seal.</desc>
+  <rect width="128" height="128" rx="30" fill="#E5484D"/>
+  <path fill="#FFF6E8" stroke="#E5484D" stroke-width="3" fill-rule="evenodd" d="M64 36a16 16 0 1 1 0 32a16 16 0 1 1 0-32ZM59.5 47.5h9v9h-9Z"/>
+  <g fill="none" stroke="#FFF6E8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -16)">
+    <path d="M58 107C49 105 42 101 39 94" stroke-width="16"/>
+    <path d="M47 94C45 85 45 75 48 66" stroke-width="8"/>
+    <path d="M40 96C36 87 33 78 33 69" stroke-width="8"/>
+    <path d="M34 99C29 92 25 84 24 76" stroke-width="8"/>
+    <path d="M51 103C55 101 59 97 61 92" stroke-width="8"/>
+    <path d="M70 107C79 105 86 101 89 94" stroke-width="16"/>
+    <path d="M81 94C83 85 83 75 80 66" stroke-width="8"/>
+    <path d="M88 96C92 87 95 78 95 69" stroke-width="8"/>
+    <path d="M94 99C99 92 103 84 104 76" stroke-width="8"/>
+    <path d="M77 103C73 101 69 97 67 92" stroke-width="8"/>
+  </g>
+</svg>

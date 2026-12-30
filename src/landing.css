@@ -21,7 +21,7 @@ body { margin: 0; min-width: 320px; }
 .lp-nav, .lp-footer > div { width: min(1120px, calc(100% - 48px)); margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
 .lp-nav { min-height: 68px; gap: 18px; }
 .lp-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 720; letter-spacing: -.045em; white-space: nowrap; }
-.lp-brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; color: var(--lp-accent); background: #25335e; border: 1px solid #465887; }
+.lp-brand-mark { display: block; width: 36px; height: 36px; border-radius: 11px; }
 .lp-nav nav, .lp-actions { display: flex; align-items: center; gap: 12px; }
 .lp-nav-link { color: var(--lp-muted) !important; font-size: 14px; font-weight: 600; padding: 10px 12px; }
 .lp-nav-link:hover, .lp-secondary:hover { color: var(--lp-text) !important; }

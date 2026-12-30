@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowDown, ArrowRight, Check, Cloud, FileCheck2, FolderInput, Layers3, ListChecks, LockKeyhole, ReceiptText } from 'lucide-react';
+import { ArrowDown, ArrowRight, Check, Cloud, FileCheck2, FolderInput, ListChecks, LockKeyhole, ReceiptText } from 'lucide-react';
 import './landing.css';
 
 const steps = [
@@ -15,7 +15,7 @@ const runtime = [
 ];
 
 function Logo() {
-  return <a className="lp-brand" href="/" aria-label="Show, Then Pay home"><span className="lp-brand-mark"><Layers3 size={21} aria-hidden="true" /></span>Show, Then Pay</a>;
+  return <a className="lp-brand" href="/" aria-label="Show, Then Pay home"><img className="lp-brand-mark" src="/logo.svg" alt="" aria-hidden="true" />Show, Then Pay</a>;
 }
 
 function Preview() {

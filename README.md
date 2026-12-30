@@ -2,6 +2,10 @@
 
 A Fly Hack-mas agent for pretend-credit CSV escrow. A buyer sets a minimum contact count and teaches plain rules from labeled sample rows. Buyer and worker approve those rules; credits lock only after both approve. The agent watches an Inbox, checks each delivery against the rules, gives a fix list for failed attempts, and releases or refunds after at most three attempts. Every checked file gets a SHA-256 hash and a chained JSON receipt.
 
+![Landing page](docs/screenshots/landing.png)
+
+![Workspace](docs/screenshots/workspace.png)
+
 ## Local demo
 
 Use Node.js 22 or newer.
@@ -41,6 +45,8 @@ The **Tamper checks** panel is a simulation on sample data only: it runs isolate
 The default sample produces required `name` and `email`, email format, unique emails, and allowed domains `acme.com` and `partner.org`, plus the buyer's minimum contact count. Every rejection cites a rule and row. Rules are evaluated as data with `csv-parse/sync`; no cell is executed.
 
 ## Box on a Sprite
+
+Last verified against real Box at commit 95d9e42. Later changes have been tested in local demo mode only.
 
 Connect Box to the Sprite and find the gateway with
 

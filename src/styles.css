@@ -61,7 +61,7 @@ strong { font-weight: 650; }
 .topbar { border-bottom: 1px solid var(--line); background: var(--bg); }
 .top-inner { max-width: 1600px; height: 64px; margin: 0 auto; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; letter-spacing: -0.03em; white-space: nowrap; }
-.brand-mark { display: grid; place-items: center; width: 35px; height: 35px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); color: var(--action); }
+.brand-mark { display: block; width: 35px; height: 35px; border-radius: 10px; }
 .top-meta { display: flex; align-items: center; gap: 10px; }
 .mode { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 999px; padding: 7px 11px; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .mode i { width: 7px; height: 7px; border-radius: 50%; background: var(--paid); flex: none; }
