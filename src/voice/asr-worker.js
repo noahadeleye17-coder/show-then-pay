@@ -1,6 +1,7 @@
 // Speech to text on the visitor's device with Telegram's TinyASR (Apache 2.0, github.com/dkaraush/tinyasr).
 // One-thread WebAssembly build, so the page needs no cross-origin isolation headers. Audio never leaves the browser.
-// In: { type: 'load', base } then { type: 'transcribe', id, pcm } (mono 16 kHz Float32). Out: progress, ready, text, error.
+// In: { type: 'load', base, cache } then { type: 'transcribe', id, pcm } (mono 16 kHz Float32).
+// Out: progress (per file), unpacking, retrying, ready, text, error.
 let x = null;
 let model = 0;
 
@@ -22,40 +23,44 @@ async function gunzip(buffer) {
 }
 
 // Reads a file from Cache Storage when the landing page (or an earlier visit) already stored it; otherwise
-// downloads it with progress and stores it there for next time.
+// downloads it with progress and stores it there for next time. A download that ends short is never stored.
 let cacheName = null;
-async function download(url, onProgress) {
-  const cache = cacheName && typeof caches !== 'undefined' ? await caches.open(cacheName).catch(() => null) : null;
-  const stored = await cache?.match(url).catch(() => null);
-  if (stored) { const buffer = await stored.arrayBuffer(); onProgress?.(buffer.byteLength, buffer.byteLength); return buffer; }
-  const response = await fetch(url);
+const openCache = () => (cacheName && typeof caches !== 'undefined' ? caches.open(cacheName).catch(() => null) : Promise.resolve(null));
+async function download(url, onProgress, { fresh = false } = {}) {
+  const cache = await openCache();
+  const stored = fresh ? null : await cache?.match(url).catch(() => null);
+  if (stored) { const buffer = await stored.arrayBuffer(); onProgress(buffer.byteLength, buffer.byteLength); return { buffer, cached: true }; }
+  const response = await fetch(url, { cache: fresh ? 'reload' : 'default' });
   if (!response.ok || !response.body) throw new Error(`Could not download ${url.split('/').pop()} (${response.status}).`);
-  const total = Number(response.headers.get('content-length')) || 0;
+  const encoded = response.headers.get('content-encoding');
+  const total = encoded && encoded !== 'identity' ? 0 : Number(response.headers.get('content-length')) || 0;
   const reader = response.body.getReader();
   const parts = [];
   let received = 0;
+  onProgress(0, total);
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     parts.push(value);
     received += value.length;
-    onProgress?.(received, total);
+    onProgress(received, total);
   }
+  if (total && received !== total) throw new Error('The download was cut off. Check your connection and try again.');
   const blob = new Blob(parts);
-  cache?.put(url, new Response(blob, { headers: { 'Content-Type': response.headers.get('content-type') || 'application/octet-stream' } })).catch(() => {});
-  return blob.arrayBuffer();
+  if (cache) await cache.put(url, new Response(blob, { headers: { 'Content-Type': response.headers.get('content-type') || 'application/octet-stream' } })).catch(() => {});
+  return { buffer: await blob.arrayBuffer(), cached: false };
 }
 
-async function load(base, cache) {
-  if (model) return;
-  cacheName = cache || null;
-  const [wasm, vad] = await Promise.all([download(`${base}tinyasr.wasm`), download(`${base}silero_vad.onnx.gz`).then(gunzip)]);
-  const asr = await gunzip(await download(`${base}en-es-it-pt.tzf.gz`, (received, total) => postMessage({ type: 'progress', received, total })));
-  postMessage({ type: 'progress', received: 1, total: 1, unpacking: true });
-  const { instance } = await WebAssembly.instantiate(wasm, { env: { now: () => performance.now() / 1000 } });
+const FILES = ['tinyasr.wasm', 'silero_vad.onnx.gz', 'en-es-it-pt.tzf.gz'];
+
+async function setUp(base, fresh) {
+  const report = file => (received, total) => postMessage({ type: 'progress', file, received, total });
+  const [wasm, vad, asr] = await Promise.all(FILES.map(file => download(`${base}${file}`, report(file), { fresh })));
+  postMessage({ type: 'unpacking' });
+  const { instance } = await WebAssembly.instantiate(wasm.buffer, { env: { now: () => performance.now() / 1000 } });
   x = instance.exports;
-  const a = put(new Uint8Array(asr));
-  const v = put(new Uint8Array(vad));
+  const a = put(new Uint8Array(await gunzip(asr.buffer)));
+  const v = put(new Uint8Array(await gunzip(vad.buffer)));
   const error = x.tinyasr_alloc(256);
   bytes()[error] = 0;
   model = x.tinyasr_load(a[0], a[1], v[0], v[1], error, 256);
@@ -63,6 +68,22 @@ async function load(base, cache) {
   const reason = read(error);
   x.tinyasr_dealloc(error, 256);
   if (!model) throw new Error(reason || 'The speech model could not be loaded.');
+}
+
+async function load(base, cache) {
+  if (model) return;
+  cacheName = cache || null;
+  try {
+    await setUp(base, false);
+  } catch (error) {
+    // A stored copy may be damaged. Throw it away and download everything once more before giving up.
+    const stored = await openCache();
+    if (!stored) throw error;
+    await Promise.all(FILES.map(file => stored.delete(`${base}${file}`).catch(() => false)));
+    x = null; model = 0;
+    postMessage({ type: 'retrying' });
+    await setUp(base, true);
+  }
 }
 
 function transcribe(pcm) {

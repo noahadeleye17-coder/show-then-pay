@@ -523,3 +523,15 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 @media (prefers-reduced-motion: reduce) {
   .voice-orb-core, .voice-orb-ripple, .voice-dots i, .voice-wave i, .voice-fill-button, .voice-kicker span { animation: none !important; transition: none !important; }
 }
+
+/* Voice: retry and cancel under the status, and a turning ring while the model is set up. */
+.voice-retry { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(229, 72, 77, 0.45); background: rgba(229, 72, 77, 0.12); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.voice-retry:hover { background: rgba(229, 72, 77, 0.2); }
+.voice-retry:focus-visible { outline: 2px solid var(--seal); outline-offset: 2px; }
+.voice-retry.quiet { border-color: rgba(239, 233, 221, 0.18); background: transparent; color: rgba(239, 233, 221, 0.75); }
+.voice-orb-progress.spin { animation: voice-ring-turn 1.4s linear infinite; }
+.voice-orb-progress.spin circle.done { stroke-dasharray: 28 100 !important; }
+@keyframes voice-ring-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+.is-failed .voice-orb-core { filter: saturate(0.4) brightness(0.75); }
+.is-mic .voice-orb-core { filter: saturate(0.7); }
+@media (prefers-reduced-motion: reduce) { .voice-orb-progress.spin { animation: none; } }
