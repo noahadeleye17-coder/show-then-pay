@@ -462,9 +462,9 @@ export default function WorkspaceApp() {
     if (result.title) setTitle(result.title);
     if (result.amount) setAmount(String(result.amount));
     if (result.minContacts) setMinContacts(String(result.minContacts));
-    const filled = [result.title && 'the deal name', result.amount && `${number(result.amount)} credits`, result.minContacts && `at least ${number(result.minContacts)} rows`,
-      result.labels && `${result.labels.filter(label => label === 'bad').length} of ${result.labels.length} rows marked bad`].filter(Boolean);
-    setVoiceResult({ summary: filled.length ? `It set ${filled.join(', ')}.` : 'Nothing in it changed the form.', unsupported: result.unsupported });
+    const items = [result.title && `Deal name: ${result.title}`, result.amount && `${number(result.amount)} credits`, result.minContacts && `At least ${number(result.minContacts)} rows`,
+      result.labels && `${result.labels.filter(label => label === 'bad').length} of ${result.labels.length} sample rows marked bad`].filter(Boolean);
+    setVoiceResult({ transcript, items: items.length ? items : ['Nothing in it changed the form'], unsupported: result.unsupported });
     try { setPreview(await api('/api/rules/infer', { sampleCsv, labels: nextLabels, minContacts: nextMin })); } catch { setPreview(null); }
   });
 

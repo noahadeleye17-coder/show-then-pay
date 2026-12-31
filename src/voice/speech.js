@@ -99,9 +99,33 @@ export async function startRecording({ onTick, onLimit } = {}) {
     if (seconds >= MAX_SECONDS) onLimit?.();
   }, 250);
   const done = new Promise(resolve => { recorder.onstop = resolve; });
-  const release = () => { clearInterval(timer); stream.getTracks().forEach(track => track.stop()); };
+  // A small analyser drives the listening animation: it reads loudness only and records nothing itself.
+  let meter = null;
+  try {
+    const context = new (window.AudioContext || window.webkitAudioContext)();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.72;
+    context.createMediaStreamSource(stream).connect(analyser);
+    context.resume?.().catch(() => {});
+    meter = { context, analyser, bins: new Uint8Array(analyser.frequencyBinCount) };
+  } catch { /* The animation falls back to a gentle pulse. */ }
+  const release = () => { clearInterval(timer); stream.getTracks().forEach(track => track.stop()); meter?.context.close().catch(() => {}); meter = null; };
   recorder.start(250);
   return {
+    // Loudness per band, 0 to 1, for the waveform. Empty when there is no analyser.
+    levels(count) {
+      if (!meter) return [];
+      meter.analyser.getByteFrequencyData(meter.bins);
+      const usable = Math.floor(meter.bins.length * 0.7); // Speech sits in the lower bands.
+      return Array.from({ length: count }, (_, index) => {
+        const start = Math.floor((index / count) * usable);
+        const end = Math.max(start + 1, Math.floor(((index + 1) / count) * usable));
+        let sum = 0;
+        for (let bin = start; bin < end; bin++) sum += meter.bins[bin];
+        return Math.min(1, (sum / (end - start)) / 200);
+      });
+    },
     async stop() {
       if (recorder.state !== 'inactive') recorder.stop();
       await done;
