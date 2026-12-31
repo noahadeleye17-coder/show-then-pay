@@ -437,3 +437,27 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
   .loading-bar::after { animation: none; width: 100%; opacity: 0.4; }
   .obsidian-discover-button, .obsidian-discover-button__fill, .obsidian-discover-button__icon, .obsidian-discover-button__text { animation: none !important; transition: none !important; }
 }
+
+/* Voice fill on the Teach step */
+.voice-fill { margin-bottom: 18px; border: 1px solid var(--line-strong); border-radius: 12px; background: linear-gradient(180deg, rgba(229, 72, 77, 0.07), transparent 70%), var(--panel-deep); padding: 16px; }
+.voice-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.voice-head h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+.voice-head h3 svg { color: var(--seal); }
+.voice-head p { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.5; max-width: 52ch; }
+.voice-mic { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; border: 1px solid rgba(229, 72, 77, 0.55); border-radius: 999px; background: rgba(229, 72, 77, 0.12); color: var(--text); padding: 8px 16px; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.voice-mic svg { color: var(--seal); }
+.voice-mic:hover:not(:disabled) { background: rgba(229, 72, 77, 0.2); }
+.voice-mic.live { background: var(--seal); border-color: var(--seal); color: #fff; animation: voice-pulse 1.4s ease-in-out infinite; }
+.voice-mic.live svg { color: #fff; fill: #fff; }
+@keyframes voice-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.45); } 50% { box-shadow: 0 0 0 8px rgba(229, 72, 77, 0); } }
+.voice-transcript textarea { margin-top: 12px; font: 14px/1.55 "Schibsted Grotesk Variable", "Schibsted Grotesk", system-ui, sans-serif; }
+.voice-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.voice-actions .secondary { display: inline-flex; align-items: center; gap: 7px; }
+.voice-problem { margin-top: 10px; color: var(--refused); font-size: 13px; line-height: 1.5; }
+.voice-result { margin-top: 12px; border-left: 2px solid var(--seal); padding: 2px 0 2px 12px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.voice-result strong { color: var(--text); }
+.voice-unsupported { color: var(--refused); }
+@media (max-width: 600px) { .voice-head { flex-direction: column; } .voice-mic { align-self: stretch; justify-content: center; } }
+@media (prefers-reduced-motion: reduce) { .voice-mic.live { animation: none; } }
+.voice-ready.loading { margin-left: 2px; border-radius: 999px; background: rgba(239, 233, 221, 0.1); padding: 1px 7px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.voice-ready.ready { width: 7px; height: 7px; margin-left: 2px; border-radius: 50%; background: var(--paid); box-shadow: 0 0 0 3px rgba(163, 203, 130, 0.18); }

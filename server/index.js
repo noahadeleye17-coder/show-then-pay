@@ -9,12 +9,17 @@ import { addDemoDelivery, deliverToBox, demoClient, hasNewDelivery, runAgentCycl
 import { buildSample } from './samples.js';
 import { LimitError, VisitorStore, visitorKey } from './visitors.js';
 import { BoxBudget, clientIp, requestLimiter } from './limits.js';
+import { fillFromVoice, voiceConfigured } from './voice.js';
 
 const number = (name, fallback) => Number(process.env[name]) > 0 ? Number(process.env[name]) : fallback;
 const DEALS_PER_VISITOR = number('DEALS_PER_VISITOR', 30);
 const BOX_SENDS_PER_VISITOR = number('BOX_SENDS_PER_VISITOR', 20);
 const MAX_ROWS = 100;
 const BOX_WAIT_MS = number('BOX_WAIT_MS', 180000);
+const VOICE_FILLS_PER_VISITOR = number('VOICE_FILLS_PER_VISITOR', 15);
+const VOICE_FILLS_PER_DAY = number('VOICE_FILLS_PER_DAY', 300);
+const voiceMode = voiceConfigured();
+const voiceDay = { day: '', count: 0 };
 
 const dataDir = resolve(process.env.DATA_DIR || 'data');
 await mkdir(dataDir, { recursive: true });
@@ -142,6 +147,8 @@ app.get('/api/state', (req, res) => {
     buyer: ledger.buyer, worker: ledger.worker, mode: boxMode ? 'box' : 'demo',
     sendsLeft: boxMode ? Math.max(0, BOX_SENDS_PER_VISITOR - store.usage(req.visitor).sends) : null,
     boxWaking,
+    voiceFill: voiceMode,
+    fillsLeft: voiceMode ? Math.max(0, VOICE_FILLS_PER_VISITOR - (store.usage(req.visitor).fills ?? 0)) : null,
     deals: ledger.deals.map(({ outbox, ...deal }) => ({
       ...deal, queued: Boolean(outbox), checking: isChecking({ ...deal, outbox }),
       ...(activity.has(deal.id) ? { watch: { state: activity.get(deal.id) } } : {}),
@@ -150,6 +157,21 @@ app.get('/api/state', (req, res) => {
 });
 app.post('/api/rules/parse', route((req, res) => { res.json(parseSampleCsv(req.body?.sampleCsv)); }));
 app.post('/api/rules/infer', route((req, res) => { res.json(inferRules(req.body?.sampleCsv, req.body?.labels, { minContacts: req.body?.minContacts })); }));
+app.post('/api/rules/voice-fill', route(async (req, res) => {
+  if (!voiceMode) throw new LimitError('Voice fill is not set up on this copy of Azukari, so fill the fields yourself.', 503);
+  const transcript = typeof req.body?.transcript === 'string' ? req.body.transcript.trim() : '';
+  if (!transcript || transcript.length > 2000) throw new Error('Say or type what you want first, in under 2,000 characters.');
+  const day = new Date().toISOString().slice(0, 10);
+  if (voiceDay.day !== day) Object.assign(voiceDay, { day, count: 0 });
+  if (voiceDay.count >= VOICE_FILLS_PER_DAY) throw new LimitError('Today’s voice fills for this demo are used up. They reset at midnight UTC.', 429);
+  await store.change(req.visitor, (_next, usage) => {
+    if ((usage.fills ?? 0) >= VOICE_FILLS_PER_VISITOR) throw new LimitError(`This demo allows ${VOICE_FILLS_PER_VISITOR} voice fills a day for each visitor.`, 429);
+    usage.fills = (usage.fills ?? 0) + 1;
+  }, { create: true });
+  voiceDay.count++;
+  const ledger = store.read(req.visitor);
+  res.json(await fillFromVoice({ transcript, sampleCsv: req.body?.sampleCsv, labels: req.body?.labels, maxCredits: ledger.buyer }));
+}));
 app.post('/api/deals', route(async (req, res) => {
   if (Number(req.body?.minContacts) > MAX_ROWS) throw new Error(`This demo supports a minimum of up to ${MAX_ROWS} rows.`);
   const deal = await store.change(req.visitor, (next, usage) => {
@@ -205,6 +227,8 @@ app.use('/api', (error, _req, res, _next) => {
 
 if (process.env.NODE_ENV === 'production') {
   app.get(['/', '/workspace'], (_req, _res, next) => { warmBox(); next(); });
+  // The speech model is about 35 MB, so browsers keep it for a week instead of asking again on every visit.
+  app.use('/asr', express.static(resolve('dist/asr'), { maxAge: '7d', fallthrough: false }));
   app.use(express.static(resolve('dist')));
   app.get('/{*path}', (_req, res) => res.sendFile(resolve('dist/index.html')));
 } else {

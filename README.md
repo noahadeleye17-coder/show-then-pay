@@ -43,6 +43,16 @@ The buyer sets the amount and the minimum number of rows, then marks sample rows
 
 It can learn required fields, email format, no duplicate emails, and allowed or blocked email domains. If your examples don't explain why a row is bad, it tells you instead of guessing.
 
+### Or just say it
+
+Nobody wants to fill in a form row by row, so the Teach step has a **Speak** button. Say what you want, for example "lock 50 credits for at least four contacts, every row needs a name and a real email, and only acme.com addresses".
+
+- **Your voice stays on your device.** Telegram's [TinyASR](https://github.com/dkaraush/tinyasr) turns speech into text inside the browser. The 32 MB English model downloads in the background once the site has loaded, so Speak is ready by the time you reach it, and the browser keeps it. It waits for the first press instead when data saver is on.
+- **Only the text goes to Gemini.** Gemini fills the deal name, the credits, the minimum rows and the Good or Bad mark on each sample row. You can also type instead of speaking.
+- **The rules still come from the rows.** The same rule code as above turns the marks into rules, and both sides still approve them, so the AI never decides a payment. Anything you asked for that the rows can't teach, like view counts, is listed rather than ignored.
+
+![Teach step filled from a plain description: deal name, 50 credits, at least 4 rows, and five rules on the right](docs/screenshots/voice.png)
+
 ### Both sides approve
 
 Nothing locks until buyer and worker have both approved the same rules.
@@ -135,6 +145,8 @@ npm start
 
 Open `http://localhost:3000`. In local mode the sample files stay on your machine instead of going through Box.
 
+Speech to text works without any key. To let the text fill the form, set `GEMINI_API_KEY` before you start. Without it, the Speak button still writes down what you said and you fill the fields yourself.
+
 <details>
 <summary><strong>Run it on a Sprite with real Box</strong></summary>
 
@@ -156,6 +168,10 @@ flyctl sprites connectors find box --sprite <your-sprite> --json
 | `BOX_SENDS_PER_DAY` | Optional. Default 200 across all visitors |
 | `BOX_SENDS_PER_VISITOR` | Optional. Default 20 a day |
 | `BOX_SENDS_PER_ADDRESS` | Optional. Default 40 a day for each network |
+| `GEMINI_API_KEY` | Optional. Turns on voice fill. Get a key at Google AI Studio |
+| `GEMINI_MODEL` | Optional. Default `gemini-3.5-flash-lite` |
+| `VOICE_FILLS_PER_VISITOR` | Optional. Default 15 a day |
+| `VOICE_FILLS_PER_DAY` | Optional. Default 300 across all visitors |
 
 Put any CSV in Inbox and run `npm run box:smoke` to test listing, downloading and uploading.
 

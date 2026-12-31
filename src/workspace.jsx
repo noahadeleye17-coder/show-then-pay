@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, Copy, RotateCcw, ShieldCheck, XCircle } from 'lucide-react';
 import { DiscoverButton } from './components/discover-button.tsx';
+import { VoiceFill } from './voice/voice-fill.jsx';
 import './styles.css';
 
 const number = value => new Intl.NumberFormat('en-US').format(value);
@@ -139,7 +140,7 @@ function RulesPanel({ preview, deal }) {
 
 function TeachPanel({
   state, busy, title, setTitle, amount, setAmount, minContacts, setMinContacts, sampleCsv, setSampleCsv, headers, rows, labels, setLabels,
-  preview, onLoadRows, onInfer, onCreate,
+  preview, onLoadRows, onInfer, onCreate, voiceResult, onVoiceFill,
 }) {
   const working = Boolean(busy);
   function mark(index, label) {
@@ -148,6 +149,7 @@ function TeachPanel({
   return <section className="step-panel" aria-labelledby="teach-title">
     <div className="step-head"><h2 id="teach-title">Teach the rules</h2></div>
     <p className="step-intro">Paste sample rows and mark each one good or bad. Your labels turn into fixed rules.</p>
+    <VoiceFill enabled={Boolean(state.voiceFill)} fillsLeft={state.fillsLeft} busy={busy} result={voiceResult} onFill={onVoiceFill} />
     <div className="field-grid">
       <label>Deal name<input value={title} onChange={event => setTitle(event.target.value)} maxLength={100} /></label>
       <label>Credits to lock<input type="number" min="1" max={state.buyer} value={amount} onChange={event => setAmount(event.target.value)} /></label>
@@ -403,6 +405,7 @@ export default function WorkspaceApp() {
   const [rows, setRows] = useState([]);
   const [labels, setLabels] = useState(defaultLabels);
   const [preview, setPreview] = useState(null);
+  const [voiceResult, setVoiceResult] = useState(null);
   const lastAction = useRef(Date.now());
 
   async function refresh() { setState(await api('/api/state')); }
@@ -448,6 +451,21 @@ export default function WorkspaceApp() {
   const infer = () => run('infer', async () => {
     const result = await api('/api/rules/infer', { sampleCsv, labels, minContacts: Number(minContacts) });
     setPreview(result);
+  });
+
+  const voiceFill = transcript => run('voice', async () => {
+    setVoiceResult(null);
+    const result = await api('/api/rules/voice-fill', { transcript, sampleCsv, labels });
+    const nextLabels = result.labels ?? result.rows.map((_, index) => labels[index] ?? 'good');
+    const nextMin = result.minContacts ?? Number(minContacts);
+    setHeaders(result.headers); setRows(result.rows); setLabels(nextLabels);
+    if (result.title) setTitle(result.title);
+    if (result.amount) setAmount(String(result.amount));
+    if (result.minContacts) setMinContacts(String(result.minContacts));
+    const filled = [result.title && 'the deal name', result.amount && `${number(result.amount)} credits`, result.minContacts && `at least ${number(result.minContacts)} rows`,
+      result.labels && `${result.labels.filter(label => label === 'bad').length} of ${result.labels.length} rows marked bad`].filter(Boolean);
+    setVoiceResult({ summary: filled.length ? `It set ${filled.join(', ')}.` : 'Nothing in it changed the form.', unsupported: result.unsupported });
+    try { setPreview(await api('/api/rules/infer', { sampleCsv, labels: nextLabels, minContacts: nextMin })); } catch { setPreview(null); }
   });
 
   const create = () => run('create', async () => {
@@ -508,7 +526,7 @@ export default function WorkspaceApp() {
             {step === 'teach' && <TeachPanel state={state} busy={busy} title={title} setTitle={setTitle} amount={amount} setAmount={setAmount}
               minContacts={minContacts} setMinContacts={value => { setMinContacts(value); setPreview(null); }}
               sampleCsv={sampleCsv} setSampleCsv={value => { setSampleCsv(value); setPreview(null); }} headers={headers} rows={rows} labels={labels} setLabels={setLabels}
-              preview={preview} onLoadRows={loadRows} onInfer={infer} onCreate={create} />}
+              preview={preview} onLoadRows={loadRows} onInfer={infer} onCreate={create} voiceResult={voiceResult} onVoiceFill={voiceFill} />}
             {step === 'approve' && <ApprovalPanel key={`approve-${selected.id}`} deal={selected} busy={busy} onApprove={approve} />}
             {step === 'deliver' && <DeliveryPanel key={`deliver-${selected.id}`} deal={selected} mode={state.mode} sendsLeft={state.sendsLeft} boxWaking={state.boxWaking} busy={busy} onDeliver={deliver} />}
             {step === 'result' && <ResultPanel key={`result-${selected.id}-${selected.status}`} deal={selected} mode={state.mode} />}
